@@ -2,13 +2,13 @@
 
 import { Button } from '@/components/ui/button'
 import type { AppUser } from '@/lib/types'
-import { Calculator, CheckSquare, LogOut, Settings2, UserPlus } from 'lucide-react'
+import { Calculator, CheckSquare, LogOut, Settings2, Users } from 'lucide-react'
 
 export type Tab = 'checklists' | 'prospects' | 'calculator' | 'settings'
 
 const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   { key: 'checklists', label: 'Checklists', icon: <CheckSquare className="w-4 h-4" /> },
-  { key: 'prospects', label: 'Prospects', icon: <UserPlus className="w-4 h-4" /> },
+  { key: 'prospects', label: 'Candidates', icon: <Users className="w-4 h-4" /> },
   { key: 'calculator', label: 'Calculator', icon: <Calculator className="w-4 h-4" /> },
   { key: 'settings', label: 'Settings', icon: <Settings2 className="w-4 h-4" /> },
 ]
@@ -62,7 +62,7 @@ export function Footer() {
   return (
     <footer className="no-print mt-auto">
       <div className="max-w-[1100px] mx-auto px-4 py-6 text-center text-[11.5px] text-[#94a3b8]">
-        Recruiter tool · skills checklists, prospect pipeline &amp; bill-to-pay calculator
+        Recruiter tool · skills checklists, candidate pipeline &amp; bill-to-pay calculator
       </div>
     </footer>
   )

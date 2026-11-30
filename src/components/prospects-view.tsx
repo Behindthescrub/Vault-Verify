@@ -1,30 +1,35 @@
 'use client'
 
-// Recruiter-side Prospects — the proactive candidate-pipeline channel.
-// A recruiter creates a record, shares the token link (copy / WhatsApp /
-// LinkedIn / email), and the candidate submits a career-preferences
-// profile with no account. Pipeline: created → sent → viewed →
-// submitted → contacted (+ archived). Internal remarks stay private.
+// Recruiter-side "My candidates" — the proactive candidate-pipeline channel.
+// ONE reusable share link (copy / WhatsApp / SMS / email): every candidate
+// who opens it fills the same quick form separately and lands here as their
+// own row. The recruiter can also add candidates manually. Pipeline for
+// each candidate: new → contacted (+ archived). Internal remarks stay
+// private. Legacy per-candidate links (shared before the one-link model)
+// keep working and show as "Awaiting profile".
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NumberInput } from '@/components/number-input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/client-api'
 import {
   PAY_TYPE_LABELS, PAY_FREQUENCY_LABELS, WORK_BASIS_LABELS, TRAVEL_LABELS,
   DAY_LABELS, prospectName, paySummary, locationsSummary, availabilitySummary,
-  type ProspectData, type Availability,
+  type ProspectData, type Availability, type LocationPref,
 } from '@/lib/prospect'
 import {
-  Archive, CheckSquare, Copy, Download, Eye, Link2, Loader2, Mail, Phone,
-  Plus, Search, Send, Trash2, UserPlus, UserRound, X,
+  Archive, CheckSquare, ChevronDown, Copy, Download, Eye, Link2, Loader2, Mail,
+  MessageSquare, Phone, Plus, RefreshCw, Search, Send, Sparkles, Trash2, UserPlus,
+  UserRound, Users, X, Zap,
 } from 'lucide-react'
 
 type ProspectRow = {
   id: string
   token: string
+  source: string // link | manual
   label: string | null
   candidateName: string | null
   candidateEmail: string | null
@@ -40,40 +45,82 @@ type ProspectRow = {
   createdAt: string
 }
 
+type LinkInfo = {
+  id: string
+  token: string
+  views: number
+  submissions: number
+  lastViewedAt: string | null
+  createdAt: string
+}
+
 type Props = {
   onSendChecklist: (candidate: { name: string; email?: string; specialty?: string }) => void
 }
 
-const STATUS_ORDER = ['all', 'awaiting', 'viewed', 'submitted', 'contacted', 'archived']
+const STATUS_ORDER = ['all', 'new', 'contacted', 'awaiting', 'archived']
 const STATUS_LABELS: Record<string, string> = {
-  all: 'All', awaiting: 'Awaiting', viewed: 'Viewed', submitted: 'Submitted', contacted: 'Contacted', archived: 'Archived',
+  all: 'All', new: 'New', contacted: 'Contacted', awaiting: 'Awaiting', archived: 'Archived',
 }
 
 function matchesFilter(p: ProspectRow, filter: string): boolean {
   switch (filter) {
-    case 'awaiting': return ['created', 'sent'].includes(p.status)
-    case 'viewed': return p.status === 'viewed'
-    case 'submitted': return p.status === 'submitted'
-    case 'contacted': return ['contacted'].includes(p.status)
+    case 'new': return p.status === 'submitted'
+    case 'contacted': return p.status === 'contacted'
+    case 'awaiting': return ['created', 'sent', 'viewed'].includes(p.status)
     case 'archived': return p.status === 'archived'
     default: return true
   }
 }
 
+// ─── Manual-add form state (mirrors the candidate quick form) ────────
+
+type ManualForm = {
+  name: string
+  phone: string
+  email: string
+  interest: string
+  remarks: string
+  jobTitles: string
+  specialty: string
+  experienceYears: number
+  employmentTypes: string[]
+  shifts: string[]
+  workBasis: 'full_time' | 'part_time' | 'prn' | 'any'
+  payType: 'hourly' | 'weekly' | 'monthly' | 'annual' | 'per_shift' | 'per_visit'
+  minPay: number
+  desiredPay: number
+  travelPreference: 'local' | 'travel' | 'relocate'
+  locations: LocationPref[]
+  startDate: string
+  notes: string
+  advanced: boolean
+}
+
+const BLANK_MANUAL: ManualForm = {
+  name: '', phone: '', email: '', interest: '', remarks: '',
+  jobTitles: '', specialty: '', experienceYears: 0,
+  employmentTypes: [], shifts: [], workBasis: 'any',
+  payType: 'hourly', minPay: 0, desiredPay: 0,
+  travelPreference: 'travel', locations: [{ city: '', state: '', radiusMiles: undefined }],
+  startDate: '', notes: '', advanced: false,
+}
+
+function toggle(list: string[], v: string): string[] {
+  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
+}
+
 export function ProspectsView({ onSendChecklist }: Props) {
   const [items, setItems] = useState<ProspectRow[]>([])
+  const [link, setLink] = useState<LinkInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
-  const [copied, setCopied] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
 
-  const [newOpen, setNewOpen] = useState(false)
-  const [nName, setNName] = useState('')
-  const [nEmail, setNEmail] = useState('')
-  const [nPhone, setNPhone] = useState('')
-  const [nInterest, setNInterest] = useState('')
-  const [nRemarks, setNRemarks] = useState('')
+  const [manualOpen, setManualOpen] = useState(false)
+  const [m, setM] = useState<ManualForm>(BLANK_MANUAL)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
 
@@ -81,11 +128,15 @@ export function ProspectsView({ onSendChecklist }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const d = await api<{ prospects: ProspectRow[] }>('/api/prospects')
+      const [d, l] = await Promise.all([
+        api<{ prospects: ProspectRow[] }>('/api/prospects'),
+        api<{ link: LinkInfo }>('/api/prospects/link'),
+      ])
       setItems(d.prospects)
+      setLink(l.link)
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load prospects')
+      setError(e instanceof Error ? e.message : 'Failed to load candidates')
     } finally {
       setLoading(false)
     }
@@ -103,8 +154,8 @@ export function ProspectsView({ onSendChecklist }: Props) {
 
   const stats = useMemo(() => ({
     total: items.length,
+    new: items.filter((p) => p.status === 'submitted').length,
     awaiting: items.filter((p) => ['created', 'sent', 'viewed'].includes(p.status)).length,
-    submitted: items.filter((p) => ['submitted', 'contacted'].includes(p.status)).length,
   }), [items])
 
   const visible = useMemo(() => {
@@ -122,28 +173,60 @@ export function ProspectsView({ onSendChecklist }: Props) {
       })
   }, [items, filter, query])
 
-  function openNew() {
-    setNewOpen(true); setNName(''); setNEmail(''); setNPhone(''); setNInterest(''); setNRemarks(''); setCreateError('')
+  const shareUrl = link ? `${typeof window !== 'undefined' ? window.location.origin : ''}/?p=${link.token}` : ''
+  const shareText = `Hi! We're always looking for great healthcare professionals. Tell us what you're looking for — takes about a minute, no account needed:`
+  const conversion = link && link.views > 0 ? Math.round((link.submissions / link.views) * 100) : null
+
+  function openManual() {
+    setM(BLANK_MANUAL)
+    setCreateError('')
+    setManualOpen(true)
   }
 
-  async function create() {
-    if (nRemarks.trim().length < 3) {
-      setCreateError('Add internal remarks — why are you adding this prospect? (This stays private to you.)')
+  const setMf = <K extends keyof ManualForm>(key: K, value: ManualForm[K]) =>
+    setM((s) => ({ ...s, [key]: value }))
+
+  async function createManual() {
+    if (m.name.trim().length < 2) {
+      setCreateError('Add the candidate\u2019s name.')
       return
     }
-    setCreating(true); setCreateError('')
+    if (!m.phone.trim() && !m.email.trim()) {
+      setCreateError('Add a phone number or an email — some way to reach this candidate.')
+      return
+    }
+    setCreating(true)
+    setCreateError('')
     try {
+      const locations = m.advanced
+        ? m.locations.filter((l) => l.city.trim() !== '' || l.state.trim() !== '')
+        : []
       await api('/api/prospects', {
         method: 'POST',
         body: JSON.stringify({
-          candidateName: nName.trim() || undefined,
-          candidateEmail: nEmail.trim() || undefined,
-          candidatePhone: nPhone.trim() || undefined,
-          interest: nInterest.trim() || undefined,
-          remarks: nRemarks.trim(),
+          name: m.name.trim(),
+          phone: m.phone.trim() || undefined,
+          email: m.email.trim() || undefined,
+          interest: m.interest.trim() || undefined,
+          remarks: m.remarks.trim() || undefined,
+          data: m.advanced ? {
+            jobTitles: m.jobTitles.trim() || undefined,
+            specialty: m.specialty.trim() || undefined,
+            experienceYears: m.experienceYears > 0 ? m.experienceYears : undefined,
+            employmentTypes: m.employmentTypes.length ? m.employmentTypes : undefined,
+            shifts: m.shifts.length ? m.shifts : undefined,
+            workBasis: m.workBasis !== 'any' ? m.workBasis : undefined,
+            payType: m.minPay > 0 || m.desiredPay > 0 ? m.payType : undefined,
+            minPay: m.minPay > 0 ? m.minPay : undefined,
+            desiredPay: m.desiredPay > 0 ? m.desiredPay : undefined,
+            travelPreference: m.travelPreference,
+            locations: locations.length ? locations : undefined,
+            startDate: m.startDate || undefined,
+            notes: m.notes.trim() || undefined,
+          } : undefined,
         }),
       })
-      setNewOpen(false)
+      setManualOpen(false)
       await refresh()
     } catch (e) {
       setCreateError(e instanceof Error ? e.message : 'Failed to create')
@@ -152,17 +235,20 @@ export function ProspectsView({ onSendChecklist }: Props) {
     }
   }
 
-  async function copyLink(p: ProspectRow, markSent = true) {
-    const link = `${window.location.origin}/?p=${p.token}`
+  async function copyShareLink() {
     try {
-      await navigator.clipboard.writeText(link)
-      setCopied(p.id)
-      setTimeout(() => setCopied(null), 1800)
-    } catch { /* clipboard blocked — link still shown in detail */ }
-    if (markSent && p.status === 'created') {
-      await api(`/api/prospects/${p.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'sent' }) }).catch(() => {})
-      refresh()
-    }
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch { /* clipboard blocked */ }
+  }
+
+  async function regenerateLink() {
+    if (!confirm('Create a new link? The current link stops working everywhere it was shared. Candidates who already submitted are kept.')) return
+    try {
+      const d = await api<{ link: LinkInfo }>('/api/prospects/link', { method: 'POST', body: JSON.stringify({ confirm: true }) })
+      setLink(d.link)
+    } catch { /* non-fatal */ }
   }
 
   async function patch(p: ProspectRow, body: Record<string, unknown>) {
@@ -173,7 +259,7 @@ export function ProspectsView({ onSendChecklist }: Props) {
   }
 
   async function remove(p: ProspectRow) {
-    if (!confirm(`Delete this prospect${p.candidateName ? ` (${p.candidateName})` : ''} and everything they submitted? This cannot be undone.`)) return
+    if (!confirm(`Delete ${p.candidateName ?? 'this candidate'} and everything they submitted? This cannot be undone.`)) return
     try {
       await api(`/api/prospects/${p.id}`, { method: 'DELETE' })
       setDetail(null)
@@ -186,15 +272,15 @@ export function ProspectsView({ onSendChecklist }: Props) {
       <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
         <div>
           <h1 className="text-[24px] font-extrabold tracking-tight text-[#0f172a] flex items-center gap-2.5">
-            <UserPlus className="w-6 h-6 text-[#1F7A44]" /> Prospects
+            <Users className="w-6 h-6 text-[#1F7A44]" /> My candidates
           </h1>
           <p className="text-[13px] text-[#64748b] mt-1">
-            {stats.total} prospects · {stats.awaiting} awaiting profile · {stats.submitted} submitted — we don&apos;t cold call
+            {stats.total} candidates · {stats.new} new{stats.awaiting > 0 ? ` · ${stats.awaiting} awaiting old links` : ''} — we don&apos;t cold call
           </p>
         </div>
-        <Button onClick={openNew} className="h-11 font-bold gap-2"
+        <Button onClick={openManual} className="h-11 font-bold gap-2"
           style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)', boxShadow: '0 4px 14px rgba(31,122,68,0.30)' }}>
-          <Plus className="w-4 h-4" /> New prospect
+          <Plus className="w-4 h-4" /> Add candidate manually
         </Button>
       </div>
 
@@ -202,7 +288,75 @@ export function ProspectsView({ onSendChecklist }: Props) {
         <div className="mb-4 text-[13px] font-semibold text-[#E5484D] bg-[#FDEEEE] border-l-[3px] border-[#E5484D] rounded-md px-3.5 py-2.5">{error}</div>
       )}
 
-      {/* Filter bar */}
+      {/* ===== One-link share card ===== */}
+      <div className="rounded-3xl overflow-hidden border border-[#1F7A44]/30 shadow-[0_12px_40px_rgba(15,23,42,0.08)] mb-5"
+        style={{ background: 'radial-gradient(500px 180px at 100% 0%, rgba(46,158,91,0.28), transparent 65%), linear-gradient(135deg,#0A2B23 0%, #0E3B32 60%, #124F41 100%)' }}>
+        <div className="px-5 sm:px-6 py-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.9px] text-[#A8CFB8] flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5" /> One link · every candidate
+              </div>
+              <h2 className="text-[17px] font-extrabold text-white mt-1.5">Share your candidate link</h2>
+              <p className="text-[12.5px] text-[#A8CFB8] mt-1 max-w-[560px] leading-relaxed">
+                Post it on LinkedIn, drop it in WhatsApp groups, text it — every nurse who opens it fills a quick
+                60-second form (name + phone + role, everything else optional) and lands in My candidates below.
+              </p>
+            </div>
+            {link && (
+              <div className="flex items-center gap-4 text-right shrink-0">
+                <div>
+                  <div className="text-[20px] font-extrabold text-white leading-none">{link.views}</div>
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8CFB8] mt-1">opens</div>
+                </div>
+                <div>
+                  <div className="text-[20px] font-extrabold text-white leading-none">{link.submissions}</div>
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8CFB8] mt-1">candidates</div>
+                </div>
+                <div>
+                  <div className="text-[20px] font-extrabold text-[#7BE3A2] leading-none">{conversion != null ? `${conversion}%` : '—'}</div>
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#A8CFB8] mt-1">convert</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1 bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5">
+              <Link2 className="w-4 h-4 shrink-0 text-[#A8CFB8]" />
+              <code className="text-[12px] font-bold text-white truncate min-w-0" data-testid="share-url">{shareUrl || '…'}</code>
+            </div>
+            <Button onClick={copyShareLink}
+              className="h-11 font-bold gap-2 px-5 shrink-0"
+              style={{ background: copied ? '#1E6B3C' : 'linear-gradient(180deg,#2E9E5B,#1E6B3C)', boxShadow: '0 4px 14px rgba(31,122,68,0.30)' }}>
+              {copied ? <CheckSquare className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copied ? 'Copied' : 'Copy link'}
+            </Button>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a href={`https://wa.me/?text=${encodeURIComponent(`${shareText} ${shareUrl}`)}`} target="_blank" rel="noreferrer"
+              className="h-9 px-3.5 rounded-xl text-[12px] font-bold inline-flex items-center gap-1.5 bg-white/10 border border-white/15 text-white hover:bg-white/20 transition-colors cursor-pointer">
+              <Phone className="w-3.5 h-3.5" /> WhatsApp
+            </a>
+            <a href={`sms:?&body=${encodeURIComponent(`${shareText} ${shareUrl}`)}`}
+              className="h-9 px-3.5 rounded-xl text-[12px] font-bold inline-flex items-center gap-1.5 bg-white/10 border border-white/15 text-white hover:bg-white/20 transition-colors cursor-pointer">
+              <MessageSquare className="w-3.5 h-3.5" /> Text
+            </a>
+            <a href={`mailto:?subject=${encodeURIComponent('Tell us what you\u2019re looking for')}&body=${encodeURIComponent(`${shareText}\n\n${shareUrl}`)}`}
+              className="h-9 px-3.5 rounded-xl text-[12px] font-bold inline-flex items-center gap-1.5 bg-white/10 border border-white/15 text-white hover:bg-white/20 transition-colors cursor-pointer">
+              <Mail className="w-3.5 h-3.5" /> Email
+            </a>
+            <span className="flex-1" />
+            <button type="button" onClick={regenerateLink} title="Stop the current link and create a fresh one"
+              className="h-9 px-3 rounded-xl text-[11.5px] font-bold inline-flex items-center gap-1.5 text-[#A8CFB8] hover:text-white hover:bg-white/10 transition-colors cursor-pointer">
+              <RefreshCw className="w-3.5 h-3.5" /> New link
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ===== Candidates list ===== */}
       <div className="rounded-3xl border border-[#eef1f6] bg-white shadow-[0_12px_40px_rgba(15,23,42,0.08)] overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-3 border-b border-[#eef1f6] bg-[#f8fafc]">
           <div className="relative flex-1 min-w-[180px]">
@@ -225,17 +379,17 @@ export function ProspectsView({ onSendChecklist }: Props) {
           <div className="py-16 px-6 text-center">
             <UserRound className="w-10 h-10 mx-auto text-[#CBE8D6] mb-3" />
             <div className="font-bold text-[15px] text-[#334155]">
-              {items.length === 0 ? 'No prospects yet' : 'Nothing matches this filter'}
+              {items.length === 0 ? 'No candidates yet' : 'Nothing matches this filter'}
             </div>
             <p className="text-[13px] text-[#94a3b8] mt-1 max-w-md mx-auto leading-relaxed">
               {items.length === 0
-                ? 'Instead of cold calling, create a prospect and send them a link. They tell you what they actually want — you reach out only when something matches.'
+                ? 'Share your link above — every nurse who fills the quick form lands here. No cold calls needed. You can also add someone you already know.'
                 : 'Try a different status filter or clear the search.'}
             </p>
             {items.length === 0 && (
-              <Button onClick={openNew} className="mt-4 font-bold gap-2 h-10"
+              <Button onClick={openManual} className="mt-4 font-bold gap-2 h-10"
                 style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
-                <Plus className="w-4 h-4" /> Create one now
+                <Plus className="w-4 h-4" /> Add a candidate manually
               </Button>
             )}
           </div>
@@ -250,10 +404,12 @@ export function ProspectsView({ onSendChecklist }: Props) {
                     <div className="min-w-0 flex-1 cursor-pointer" onClick={() => setDetail(p)}>
                       <div className="font-bold text-[14px] text-[#0f172a] truncate flex items-center gap-2">
                         {name}
+                        <SourceBadge source={p.source} />
                         {p.interest && <span className="text-[11px] font-bold text-[#1F7A44] truncate">· {p.interest}</span>}
                       </div>
                       <div className="text-[12px] text-[#94a3b8] mt-1 flex flex-wrap gap-x-2 gap-y-1 leading-relaxed">
                         {d?.specialty && <span className="font-semibold text-[#64748b]">{d.specialty}</span>}
+                        {d?.jobTitles && <span className="font-semibold text-[#64748b]">{d.jobTitles}</span>}
                         {d && paySummary(d) && <span>· {paySummary(d)}</span>}
                         {d && locationsSummary(d) && <span>· {locationsSummary(d)}</span>}
                         {p.hasResume && <span className="text-[#2E9E5B] font-semibold">· resume attached</span>}
@@ -266,10 +422,6 @@ export function ProspectsView({ onSendChecklist }: Props) {
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <ProspectStatusChip status={p.status} />
-                      <Button variant="ghost" size="sm" className="h-9 gap-1.5" title="Copy the candidate link to share" onClick={() => copyLink(p)}>
-                        {copied === p.id ? <Copy className="w-3.5 h-3.5 text-[#2E9E5B]" /> : <Link2 className="w-3.5 h-3.5" />}
-                        {copied === p.id ? 'Copied' : 'Link'}
-                      </Button>
                       <Button variant="ghost" size="sm" className="h-9 gap-1.5" onClick={() => setDetail(p)}>
                         <Eye className="w-3.5 h-3.5" /> View
                       </Button>
@@ -288,51 +440,163 @@ export function ProspectsView({ onSendChecklist }: Props) {
         )}
       </div>
 
-      {/* ===== New prospect dialog ===== */}
-      <Dialog open={newOpen} onOpenChange={setNewOpen}>
-        <DialogContent className="sm:max-w-xl">
+      {/* ===== Manual add dialog ===== */}
+      <Dialog open={manualOpen} onOpenChange={setManualOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto pb-0">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><UserPlus className="w-4 h-4 text-[#1F7A44]" /> New prospect</DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><UserPlus className="w-4 h-4 text-[#1F7A44]" /> Add candidate manually</DialogTitle>
             <DialogDescription>
-              Create the record, then share the link — the candidate fills in what they want, no account needed.
+              Someone you already know? Add them here — they show up in My candidates like a link submission. Only the name and one way to reach them are needed.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate name (optional)</Label>
-                <Input value={nName} onChange={(e) => setNName(e.target.value)} placeholder="Jordan Miles" className="h-10 mt-1.5" maxLength={120} />
+                <Label htmlFor="m-name" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Name *</Label>
+                <Input id="m-name" value={m.name} onChange={(e) => setMf('name', e.target.value)} placeholder="Jordan Miles" className="h-10 mt-1.5" maxLength={160} />
               </div>
               <div>
-                <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Reaching out about (optional)</Label>
-                <Input value={nInterest} onChange={(e) => setNInterest(e.target.value)} placeholder="ICU RN travel contracts" className="h-10 mt-1.5" maxLength={160} />
+                <Label htmlFor="m-interest" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Reaching out about (optional)</Label>
+                <Input id="m-interest" value={m.interest} onChange={(e) => setMf('interest', e.target.value)} placeholder="ICU RN travel contracts" className="h-10 mt-1.5" maxLength={160} />
               </div>
               <div>
-                <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Email if known (optional)</Label>
-                <Input type="email" value={nEmail} onChange={(e) => setNEmail(e.target.value)} placeholder="jordan@email.com" className="h-10 mt-1.5" maxLength={160} />
+                <Label htmlFor="m-phone" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Phone</Label>
+                <Input id="m-phone" value={m.phone} onChange={(e) => setMf('phone', e.target.value)} placeholder="(555) 555-5555" className="h-10 mt-1.5" maxLength={40} />
               </div>
               <div>
-                <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Phone if known (optional)</Label>
-                <Input value={nPhone} onChange={(e) => setNPhone(e.target.value)} placeholder="(555) 555-5555" className="h-10 mt-1.5" maxLength={40} />
+                <Label htmlFor="m-email" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Email</Label>
+                <Input id="m-email" type="email" value={m.email} onChange={(e) => setMf('email', e.target.value)} placeholder="jordan@email.com" className="h-10 mt-1.5" maxLength={160} />
               </div>
             </div>
+            <p className="text-[11.5px] text-[#94a3b8]">* Phone or email — either one is fine, you just need one way to reach them.</p>
+
+            {/* Advanced details — optional, collapsed like the candidate form */}
+            <button type="button" onClick={() => setMf('advanced', !m.advanced)}
+              className={`w-full flex items-center gap-3 rounded-2xl border px-4 py-3 text-left cursor-pointer transition-colors ${
+                m.advanced ? 'bg-[#f0faf2] border-[#9DDBB6]' : 'bg-[#f8fafc] border-[#e2e8f0] hover:border-[#b8c2d4]'
+              }`}>
+              <Sparkles className={`w-4 h-4 shrink-0 ${m.advanced ? 'text-[#1E6B3C]' : 'text-[#64748b]'}`} />
+              <span className="min-w-0">
+                <span className="block text-[13px] font-extrabold text-[#0f172a]">
+                  {m.advanced ? 'Details — you can fold these away' : 'Add details (optional)'}
+                </span>
+                <span className="block text-[11.5px] text-[#64748b] mt-0.5">Specialty, pay, locations, availability, notes…</span>
+              </span>
+              <ChevronDown className={`w-4 h-4 shrink-0 ml-auto text-[#64748b] transition-transform ${m.advanced ? 'rotate-180' : ''}`} />
+            </button>
+
+            {m.advanced && (
+              <div className="space-y-4 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="m-jt" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Role / job title</Label>
+                    <Input id="m-jt" value={m.jobTitles} onChange={(e) => setMf('jobTitles', e.target.value)} placeholder="RN, LPN, CT Tech…" className="h-10 mt-1.5" maxLength={200} />
+                  </div>
+                  <div>
+                    <Label htmlFor="m-spec" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Specialty</Label>
+                    <Input id="m-spec" value={m.specialty} onChange={(e) => setMf('specialty', e.target.value)} placeholder="ICU, Med-Surg…" className="h-10 mt-1.5" maxLength={160} />
+                  </div>
+                  <div>
+                    <Label htmlFor="m-exp" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Years of experience</Label>
+                    <div className="mt-1.5">
+                      <NumberInput id="m-exp" value={m.experienceYears} onChange={(v) => setMf('experienceYears', v)} step={0.5} placeholder="e.g. 5" className="h-10" />
+                    </div>
+                  </div>
+                  <div>
+                    <Label htmlFor="m-start" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Earliest start date</Label>
+                    <Input id="m-start" type="date" value={m.startDate} onChange={(e) => setMf('startDate', e.target.value)} className="h-10 mt-1.5" />
+                  </div>
+                </div>
+
+                <ManualChips label="Employment type" options={['Contract', 'Permanent', 'Ongoing', 'Locums', 'Per diem', 'Travel']}
+                  selected={m.employmentTypes} onToggle={(v) => setMf('employmentTypes', toggle(m.employmentTypes, v))} />
+                <ManualChips label="Shift" options={['Day', 'Night', 'Evening', 'Rotating', 'Any']}
+                  selected={m.shifts} onToggle={(v) => setMf('shifts', toggle(m.shifts, v))} />
+                <ManualChips label="Work basis" options={Object.entries(WORK_BASIS_LABELS).map(([v, l]) => `${v}:${l}`)}
+                  selected={m.workBasis !== 'any' ? [`${m.workBasis}:${WORK_BASIS_LABELS[m.workBasis]}`] : []}
+                  onToggle={(sel) => {
+                    const v = sel.split(':')[0] as ManualForm['workBasis']
+                    setMf('workBasis', m.workBasis === v ? 'any' : v)
+                  }} />
+                <ManualChips label="Travel preference" options={Object.entries(TRAVEL_LABELS).map(([v, l]) => `${v}:${l}`)}
+                  selected={[`${m.travelPreference}:${TRAVEL_LABELS[m.travelPreference]}`]}
+                  onToggle={(sel) => {
+                    const v = sel.split(':')[0] as ManualForm['travelPreference']
+                    if (v !== m.travelPreference) setMf('travelPreference', v)
+                  }} />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <Label htmlFor="m-paytype" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Pay type</Label>
+                    <select id="m-paytype" value={m.payType} onChange={(e) => setMf('payType', e.target.value as ManualForm['payType'])}
+                      className="w-full h-10 mt-1.5 rounded-xl border border-[#d8dee9] px-3 text-[13.5px] font-medium bg-white outline-none focus:border-[#1F7A44]">
+                      {Object.entries(PAY_TYPE_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <Label htmlFor="m-minpay" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Minimum pay</Label>
+                    <div className="mt-1.5">
+                      <NumberInput id="m-minpay" value={m.minPay} onChange={(v) => setMf('minPay', v)} step={0.5} placeholder="e.g. 45" className="h-10" />
+                    </div>
+                  </div>
+                  <div>
+                    <Label htmlFor="m-paydesired" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Desired pay</Label>
+                    <div className="mt-1.5">
+                      <NumberInput id="m-paydesired" value={m.desiredPay} onChange={(v) => setMf('desiredPay', v)} step={0.5} placeholder="e.g. 55" className="h-10" />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Locations they&apos;d work</Label>
+                  <div className="space-y-2 mt-1.5">
+                    {m.locations.map((loc, i) => (
+                      <div key={i} className="flex items-end gap-2 rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-3 py-2.5">
+                        <div className="flex-1 grid grid-cols-3 gap-2">
+                          <Input value={loc.city} onChange={(e) => setMf('locations', m.locations.map((l, j) => (j === i ? { ...l, city: e.target.value } : l)))} placeholder="City" className="h-9" />
+                          <Input value={loc.state} onChange={(e) => setMf('locations', m.locations.map((l, j) => (j === i ? { ...l, state: e.target.value.toUpperCase().slice(0, 2) } : l)))} placeholder="ST" className="h-9" />
+                          <div>
+                            <NumberInput value={loc.radiusMiles ?? 0} onChange={(v) => setMf('locations', m.locations.map((l, j) => (j === i ? { ...l, radiusMiles: v || undefined } : l)))} step={5} placeholder="mi" className="h-9" />
+                          </div>
+                        </div>
+                        {m.locations.length > 1 && (
+                          <Button variant="ghost" size="sm" onClick={() => setMf('locations', m.locations.filter((_, j) => j !== i))}
+                            className="h-8 text-[#E5484D] hover:bg-[#FDEEEE]">Remove</Button>
+                        )}
+                      </div>
+                    ))}
+                    <Button variant="outline" size="sm" onClick={() => setMf('locations', [...m.locations, { city: '', state: '', radiusMiles: undefined }])}
+                      className="h-9 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
+                      <Plus className="w-3.5 h-3.5" /> Location
+                    </Button>
+                  </div>
+                </div>
+
+                <div>
+                  <Label htmlFor="m-notes" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Notes</Label>
+                  <textarea id="m-notes" value={m.notes} onChange={(e) => setMf('notes', e.target.value)} rows={2} maxLength={3000}
+                    placeholder="What matters to them in the next role…"
+                    className="w-full mt-1.5 rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
+                </div>
+              </div>
+            )}
+
             <div>
-              <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Internal remarks *</Label>
-              <textarea value={nRemarks} onChange={(e) => setNRemarks(e.target.value)} rows={3} maxLength={4000}
-                placeholder="Why are you adding this prospect? e.g. Met through LinkedIn — looking for ICU travel opportunities in 2 months. Do not call during shifts."
+              <Label htmlFor="m-remarks" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Internal remarks (optional)</Label>
+              <textarea id="m-remarks" value={m.remarks} onChange={(e) => setMf('remarks', e.target.value)} rows={2} maxLength={4000}
+                placeholder="Private to you — e.g. Met at AORN conference, follow up in January. Do not call during shifts."
                 className="w-full mt-1.5 rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
-              <p className="text-[11.5px] text-[#94a3b8] mt-1.5">
-                Private to you — the candidate never sees this. Shown in the prospect detail view.
-              </p>
+              <p className="text-[11.5px] text-[#94a3b8] mt-1.5">Never shown to the candidate.</p>
             </div>
+
             {createError && <div className="text-[13px] font-semibold text-[#E5484D] bg-[#FDEEEE] border-l-[3px] border-[#E5484D] rounded-md px-3.5 py-2.5">{createError}</div>}
           </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setNewOpen(false)}>Cancel</Button>
-            <Button onClick={create} disabled={creating} className="font-bold gap-2"
+          <DialogFooter className="sticky bottom-0 bg-white border-t border-[#eef1f6] pt-3 pb-4 -mx-6 px-6 rounded-b-lg">
+            <Button variant="ghost" onClick={() => setManualOpen(false)}>Cancel</Button>
+            <Button onClick={createManual} disabled={creating} className="font-bold gap-2"
               style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
               {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              Create prospect
+              Add candidate
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -345,12 +609,13 @@ export function ProspectsView({ onSendChecklist }: Props) {
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2 flex-wrap">
-                  {prospectName(detail) || detail.label || 'Prospect'}
+                  {prospectName(detail) || detail.label || 'Candidate'}
+                  <SourceBadge source={detail.source} />
                   <ProspectStatusChip status={detail.status} />
                 </DialogTitle>
                 <DialogDescription>
                   {detail.interest ? `Reaching out about: ${detail.interest} · ` : ''}
-                  created {new Date(detail.createdAt).toLocaleDateString()}
+                  added {new Date(detail.createdAt).toLocaleDateString()}
                   {detail.submittedAt ? ` · submitted ${new Date(detail.submittedAt).toLocaleDateString()}` : ''}
                 </DialogDescription>
               </DialogHeader>
@@ -362,35 +627,32 @@ export function ProspectsView({ onSendChecklist }: Props) {
                   <UserRound className="w-8 h-8 mx-auto text-[#CBE8D6] mb-2" />
                   <div className="font-bold text-[13.5px] text-[#334155]">Profile not submitted yet</div>
                   <p className="text-[12.5px] text-[#94a3b8] mt-1">
-                    Share the link — the candidate fills in their preferences on their own time.
+                    An old-style individual link — it still works, or wait for their submission.
                   </p>
                   <div className="mt-3.5 flex items-center justify-center gap-2">
                     <code className="text-[11px] bg-white border border-[#e2e7f0] rounded-lg px-2.5 py-1.5 break-all text-[#334155]">
                       {typeof window !== 'undefined' ? `${window.location.origin}/?p=${detail.token}` : ''}
                     </code>
-                    <Button variant="ghost" size="sm" className="h-9 shrink-0" onClick={() => copyLink(detail)}>
+                    <Button variant="outline" size="sm" className="h-9 shrink-0"
+                      onClick={() => navigator.clipboard.writeText(`${window.location.origin}/?p=${detail.token}`).catch(() => {})}>
                       <Copy className="w-3.5 h-3.5" />
                     </Button>
-                  </div>
-                  <div className="mt-3 text-[11.5px] text-[#94a3b8]">
-                    Works great pasted into a LinkedIn or WhatsApp message — even better than a cold call.
                   </div>
                 </div>
               )}
 
               {/* Internal remarks — private */}
-              <div className="mt-4 rounded-2xl border border-[#fde68a] bg-[#fffbeb] px-4 py-3.5">
-                <div className="text-[11px] font-extrabold uppercase tracking-[0.7px] text-[#92400e]">
-                  Internal remarks — private, never shown to the candidate
+              {detail.remarks.trim() !== '' && (
+                <div className="mt-4 rounded-2xl border border-[#fde68a] bg-[#fffbeb] px-4 py-3.5">
+                  <div className="text-[11px] font-extrabold uppercase tracking-[0.7px] text-[#92400e]">
+                    Internal remarks — private, never shown to the candidate
+                  </div>
+                  <p className="text-[12.5px] text-[#78350f] mt-1.5 leading-relaxed whitespace-pre-wrap">{detail.remarks}</p>
                 </div>
-                <p className="text-[12.5px] text-[#78350f] mt-1.5 leading-relaxed whitespace-pre-wrap">{detail.remarks}</p>
-              </div>
+              )}
 
               <DialogFooter className="flex !justify-between sm:!justify-between gap-2 flex-wrap sticky bottom-0 bg-white border-t border-[#eef1f6] pt-3 pb-4 -mx-6 px-6 rounded-b-lg shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.18)]">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Button variant="ghost" size="sm" className="h-9 gap-1.5" onClick={() => copyLink(detail)}>
-                    <Link2 className="w-3.5 h-3.5" /> {copied === detail.id ? 'Copied!' : 'Copy link'}
-                  </Button>
                   {detail.hasResume && (
                     <Button variant="ghost" size="sm" className="h-9 gap-1.5" onClick={() => window.open(`/api/prospects/${detail.id}/resume`, '_blank')}>
                       <Download className="w-3.5 h-3.5" /> Resume
@@ -440,14 +702,30 @@ export function ProspectsView({ onSendChecklist }: Props) {
   )
 }
 
+// ─── Source badge (link vs manual) ──────────────────────────────────
+
+function SourceBadge({ source }: { source: string }) {
+  const manual = source === 'manual'
+  return (
+    <span title={manual ? 'Added manually' : 'Submitted via your link'}
+      className={`text-[9.5px] font-extrabold uppercase tracking-[0.6px] px-1.5 py-0.5 rounded-md border ${
+        manual
+          ? 'bg-[#eff6ff] border-[#bfdbfe] text-[#1d4ed8]'
+          : 'bg-[#E9F5EC] border-[#CBE8D6] text-[#1E6B3C]'
+      }`}>
+      {manual ? 'Manual' : 'Link'}
+    </span>
+  )
+}
+
 // ─── Status chip ────────────────────────────────────────────────────
 
 function ProspectStatusChip({ status }: { status: string }) {
   const map: Record<string, { text: string; cls: string }> = {
-    created: { text: 'Link created', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#64748b]' },
-    sent: { text: 'Sent', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#64748b]' },
-    viewed: { text: 'Viewed', cls: 'bg-[#E9F5EC] border-[#CBE8D6] text-[#1E6B3C]' },
-    submitted: { text: 'Submitted', cls: 'bg-[#DFF2E3] border-[#BFE3CE] text-[#2E7D4F]' },
+    created: { text: 'Awaiting', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#64748b]' },
+    sent: { text: 'Awaiting', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#64748b]' },
+    viewed: { text: 'Awaiting', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#64748b]' },
+    submitted: { text: 'New', cls: 'bg-[#DFF2E3] border-[#BFE3CE] text-[#2E7D4F]' },
     contacted: { text: 'Contacted', cls: 'bg-[#DFF2E3] border-[#BFE3CE] text-[#2E7D4F]' },
     archived: { text: 'Archived', cls: 'bg-[#f1f5f9] border-[#e2e8f0] text-[#94a3b8]' },
   }
@@ -456,6 +734,29 @@ function ProspectStatusChip({ status }: { status: string }) {
     <span className={`text-[10.5px] font-bold tracking-[0.4px] uppercase px-2 py-1 rounded-full border ${m.cls}`}>
       {m.text}
     </span>
+  )
+}
+
+// ─── Manual-dialog chip row (value:label encoded options) ───────────
+
+function ManualChips({ label, options, selected, onToggle }: {
+  label: string; options: string[]; selected: string[]; onToggle: (v: string) => void
+}) {
+  return (
+    <div>
+      <span className="block text-[10.5px] font-bold tracking-[0.6px] uppercase text-[#334155] mb-1.5">{label}</span>
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((o) => {
+          const on = selected.includes(o)
+          return (
+            <button key={o} type="button" onClick={() => onToggle(o)}
+              className={`h-8 px-3 rounded-lg border text-[12px] font-bold cursor-pointer transition-colors ${
+                on ? 'bg-[#E9F5EC] border-[#9DDBB6] text-[#1E6B3C]' : 'bg-white border-[#d8dee9] text-[#64748b] hover:border-[#b8c2d4]'
+              }`}>{o.split(':')[1] ?? o}</button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 

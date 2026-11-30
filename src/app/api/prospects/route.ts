@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { getCurrentUser } from '@/lib/auth'
+import { prospectDataPartial, splitName, buildProspectData } from '@/lib/prospect-schema'
 
-// GET /api/prospects — list current recruiter's prospects (resume bytes excluded)
+// GET /api/prospects — list current recruiter's candidates (resume bytes excluded)
 export async function GET() {
   const user = await getCurrentUser()
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
@@ -11,14 +12,16 @@ export async function GET() {
     where: { userId: user.id },
     orderBy: { createdAt: 'desc' },
     select: {
-      id: true, token: true, label: true, candidateName: true, candidateEmail: true,
-      candidatePhone: true, interest: true, remarks: true, status: true, dataJson: true,
+      id: true, token: true, source: true, label: true, candidateName: true,
+      candidateEmail: true, candidatePhone: true, interest: true, remarks: true,
+      status: true, dataJson: true,
       resumeFilename: true, resumeSize: true, submittedAt: true, createdAt: true,
     },
   })
   const prospects = rows.map((p) => ({
     id: p.id,
     token: p.token,
+    source: p.source,
     label: p.label,
     candidateName: p.candidateName,
     candidateEmail: p.candidateEmail,
@@ -36,40 +39,54 @@ export async function GET() {
   return NextResponse.json({ prospects })
 }
 
-// POST /api/prospects — create a prospect record + shareable link
-const createSchema = z.object({
-  label: z.string().trim().max(160).optional(),
-  candidateName: z.string().trim().max(120).optional(),
-  candidateEmail: z.string().email().optional(),
-  candidatePhone: z.string().trim().max(40).optional(),
+// POST /api/prospects — manually add a candidate to "My candidates".
+// Only the name and one contact method are required; everything else is
+// optional extra detail the recruiter already knows.
+const manualSchema = z.object({
+  name: z.string().trim().min(2, 'Add a name').max(160),
+  phone: z.string().trim().max(40).optional(),
+  email: z.string().email().optional(),
   interest: z.string().trim().max(160).optional(),
-  remarks: z.string().trim().min(3).max(4000), // required internal remarks, private to the recruiter
+  remarks: z.string().trim().max(4000).optional(), // private internal notes
+  data: prospectDataPartial.optional(),
 })
 
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser()
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
   try {
-    const parsed = createSchema.safeParse(await req.json())
+    const parsed = manualSchema.safeParse(await req.json())
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Internal remarks are required (min 3 characters) — why are you adding this prospect?' },
+        { error: parsed.error.issues[0]?.message ?? 'Invalid input' },
         { status: 400 },
       )
     }
-    const { label, candidateName, candidateEmail, candidatePhone, interest, remarks } = parsed.data
+    const { name, phone, email, interest, remarks, data: base } = parsed.data
+    if (!phone && !email) {
+      return NextResponse.json(
+        { error: 'Add a phone number or an email — some way to reach this candidate.' },
+        { status: 400 },
+      )
+    }
+    const split = splitName(name)
+    const data = buildProspectData(base ?? {}, split, { phone, email })
     const prospect = await db.prospect.create({
       data: {
         userId: user.id,
-        label: label || candidateName || null,
-        candidateName: candidateName || null,
-        candidateEmail: candidateEmail || null,
-        candidatePhone: candidatePhone || null,
+        source: 'manual',
+        label: name,
+        candidateName: name,
+        candidateEmail: email || null,
+        candidatePhone: phone || null,
         interest: interest || null,
-        remarks,
+        remarks: remarks || '',
+        status: 'submitted',
+        submittedAt: new Date(),
+        dataJson: JSON.stringify(data),
       },
     })
-    return NextResponse.json({ prospect: { id: prospect.id, token: prospect.token } })
+    return NextResponse.json({ prospect: { id: prospect.id } })
   } catch {
     return NextResponse.json({ error: 'Something went wrong' }, { status: 500 })
   }

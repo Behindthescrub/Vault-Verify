@@ -28,6 +28,7 @@ model User {
   checklists   Checklist[]
   calculations Calculation[]
   prospects    Prospect[]
+  prospectLinks ProspectLink[]
 }
 
 model Session {
@@ -143,15 +144,35 @@ model Calculation {
   createdAt  DateTime @default(now())
 }
 
+// ─── Prospect link (ONE reusable share link per recruiter) ──────────
+// Instead of one link per candidate, the recruiter shares a single
+// link (LinkedIn / WhatsApp / SMS blast). Every candidate who opens it
+// gets the same quick form and lands as a separate Prospect row.
+model ProspectLink {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token        String    @unique @default(cuid())
+  label        String?   // internal note, e.g. "LinkedIn blast — Q1 ICU RNs"
+  views        Int       @default(0) // public form opens (clicks)
+  submissions Int       @default(0) // candidates who actually submitted
+  lastViewedAt DateTime?
+  revokedAt    DateTime? // set when the recruiter regenerates the link
+  createdAt    DateTime  @default(now())
+}
+
 // ─── Prospects (proactive candidate pipeline — "no cold calling") ──
-// Recruiter creates a record, shares the token link, the candidate
-// submits a career-preferences profile with no account. The submitted
-// data lands on this record for the owning recruiter only.
+// source "link":   a candidate submitted via the recruiter's shared link
+// source "manual": added by the recruiter in "My candidates"
+// Rows created before the shared-link model have source "link" and may
+// still carry their own legacy per-candidate token (kept working).
 model Prospect {
   id             String    @id @default(cuid())
   userId         String
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token          String    @unique @default(cuid())
+  token          String    @unique @default(cuid()) // resume-upload capability after submit
+  linkId         String?   // ProspectLink that created this row (no FK — links may be revoked, not deleted)
+  source         String    @default("link") // link | manual
   label          String?   // recruiter's internal label, e.g. "Jordan M. — ICU, Atlanta"
   candidateName  String?
   candidateEmail String?

@@ -1,12 +1,14 @@
 'use client'
 
-// Candidate-facing Prospect form — the "we don't believe in cold calling"
-// channel. A recruiter shares a token link; the professional declares what
-// they actually want (role, pay, locations, availability) in ~2 minutes,
-// no account. The recruiter only reaches out when something matches.
+// Candidate-facing quick form — the "we don't believe in cold calling"
+// channel. The recruiter shares ONE link with many candidates; each
+// candidate fills this form separately.
 //
-// 6 short steps, mobile-first, draft auto-saved to localStorage.
-// Availability is captured as a repeating 1–4 week cycle, not a calendar —
+// Conversion first: the required part is one short block (name + phone or
+// email + the role they want). Everything else — pay, locations, real
+// rotating schedule, notes — lives behind an optional "advanced details"
+// toggle, so nobody bounces off a wall of steps. Draft auto-saves to
+// localStorage. Availability is captured as a repeating 1–4 week cycle,
 // the way healthcare schedules actually work ("Week A nights M/T/F,
 // Week B days T/S/S, repeats every 2 weeks").
 
@@ -22,20 +24,19 @@ import {
   DAY_LABELS, type Availability, type DayStatus, type LocationPref, type ProspectData,
 } from '@/lib/prospect'
 import {
-  ArrowLeft, ArrowRight, CalendarCheck2, Check, CheckCircle2, FileUp, Loader2,
-  MapPin, PartyPopper, Send, UserRound,
+  CalendarCheck2, Check, CheckCircle2, ChevronDown, FileUp, Loader2,
+  MapPin, PartyPopper, Send, Sparkles, UserRound, Zap,
 } from 'lucide-react'
 
 type PublicInfo = {
+  mode: 'link' | 'prospect' // shared link vs legacy per-candidate link
   company: string
   interest: string | null
   alreadySubmitted: boolean
 }
 
-const STEPS = ['About you', 'The opportunity', 'Pay', 'Locations', 'Availability', 'Finish']
-
 const BLANK_FORM: ProspectData = {
-  firstName: '', lastName: '', phone: '', email: '', bestTimeToConnect: '',
+  firstName: '', lastName: '', phone: '', email: '',
   jobTitles: '', specialty: '',
   employmentTypes: [], workBasis: 'any', shifts: [], settingsWorkedIn: [],
   payType: 'hourly', minPay: undefined, desiredPay: undefined, payFrequency: 'weekly', payNegotiable: true,
@@ -55,20 +56,20 @@ function weekWorking(w: { shift: string; days: DayStatus[] }): DayStatus[] {
 export function ProspectFill({ token }: { token: string }) {
   const [info, setInfo] = useState<PublicInfo | null>(null)
   const [error, setError] = useState('')
-  const [step, setStep] = useState(0)
+  const [advanced, setAdvanced] = useState(false) // optional detail, collapsed by default
   const [attempted, setAttempted] = useState(false)
   const [f, setF] = useState<ProspectData>(BLANK_FORM)
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [done, setDone] = useState(false)
-  const [resumeFile, setResumeFile] = useState<File | null>(null)
+  const [resumeToken, setResumeToken] = useState<string | null>(null) // per-submission upload capability
   const [resumeState, setResumeState] = useState<{ status: 'idle' | 'busy' | 'done' | 'error'; message?: string }>({ status: 'idle' })
   const restored = useRef(false)
 
   useEffect(() => {
     api<{ prospect: PublicInfo }>(`/api/public/prospect/${token}`)
-      .then((d) => setInfo(d.prospect))
+      .then((d) => setInfo({ mode: 'link', interest: null, alreadySubmitted: false, ...d.prospect }))
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load'))
     try {
       const saved = localStorage.getItem(`prospect-draft-${token}`)
@@ -118,26 +119,37 @@ export function ProspectFill({ token }: { token: string }) {
     setAvailability({ weeks })
   }
 
-  const stepValid = useMemo(() => {
-    if (step === 0) return f.firstName.trim() !== '' && f.lastName.trim() !== '' && (f.phone?.trim() !== '' || f.email?.trim() !== '')
-    return true
-  }, [step, f])
-
-  function next() {
-    if (!stepValid) {
-      setAttempted(true) // show inline guidance, don't jump
-      return
-    }
-    setAttempted(false)
-    setStep((s) => s + 1)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  function setLoc(i: number, patch: Partial<LocationPref>) {
+    setF((s) => ({
+      ...s,
+      locations: (s.locations ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l)),
+    }))
   }
 
+  // The quick form: who you are, how to reach you, what role you want.
+  const quickValid = useMemo(
+    () => f.firstName.trim() !== '' && f.lastName.trim() !== '' && (f.phone?.trim() !== '' || f.email?.trim() !== ''),
+    [f],
+  )
+
   async function submit() {
-    if (!consent) return
+    if (!quickValid || !consent) {
+      setAttempted(true)
+      return
+    }
     setBusy(true)
     setSubmitError('')
     try {
+      // Only store availability when the candidate actually said something:
+      // a working/off day, not-released mode, extra-shifts or schedule notes.
+      // An untouched default grid is noise, not information.
+      const weeks = availability.weeks ?? []
+      const hasWorkPattern = weeks.some((w) => w.days.some((d) => d === 'work_day' || d === 'work_night' || d === 'off'))
+      const availabilityMeaningful =
+        availability.mode === 'unknown' ||
+        hasWorkPattern ||
+        availability.openToExtraShifts === true ||
+        !!(availability.timeOffNotes ?? '').trim()
       const payload: ProspectData = {
         ...f,
         phone: f.phone?.trim() || undefined,
@@ -145,14 +157,20 @@ export function ProspectFill({ token }: { token: string }) {
         minPay: f.minPay || undefined,
         desiredPay: f.desiredPay || undefined,
         locations: (f.locations ?? []).filter((l) => l.city.trim() !== '' || l.state.trim() !== ''),
-        availability: {
-          ...availability,
-          weeks: availability.weeks?.map((w) => ({ ...w, window: w.window?.trim() || undefined, days: weekWorking(w) })),
-        },
+        availability: advanced && availabilityMeaningful
+          ? {
+              ...availability,
+              weeks: weeks.map((w) => ({ ...w, window: w.window?.trim() || undefined, days: weekWorking(w) })),
+            }
+          : undefined, // untouched advanced section → nothing noisey stored
         notes: f.notes?.trim() || undefined,
         consent: true,
       }
-      await api(`/api/public/prospect/${token}/submit`, { method: 'POST', body: JSON.stringify(payload) })
+      const res = await api<{ token?: string }>(`/api/public/prospect/${token}/submit`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      if (res.token) setResumeToken(res.token)
       try { localStorage.removeItem(`prospect-draft-${token}`) } catch { /* ignore */ }
       setDone(true)
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -165,12 +183,11 @@ export function ProspectFill({ token }: { token: string }) {
 
   async function uploadResume(file: File | null) {
     if (!file) return
-    setResumeFile(file)
     setResumeState({ status: 'busy' })
     try {
       const fd = new FormData()
       fd.append('resume', file)
-      const res = await fetch(`/api/public/prospect/${token}/resume`, { method: 'POST', body: fd })
+      const res = await fetch(`/api/public/prospect/${resumeToken ?? token}/resume`, { method: 'POST', body: fd })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error ?? 'Upload failed')
       setResumeState({ status: 'done', message: file.name })
@@ -270,294 +287,274 @@ export function ProspectFill({ token }: { token: string }) {
           We don&apos;t believe in cold calling.
         </h1>
         <p className="text-[13.5px] text-[#A8CFB8] mt-1.5 leading-relaxed max-w-[560px]">
-          {`Tell us what the right opportunity looks like for you — role, pay, locations, schedule — and ${info.company} will only reach out when they actually have it. About 2 minutes, no account needed.`}
+          {`Tell us what the right opportunity looks like for you, and ${info.company} will only reach out when they actually have it. Takes about 60 seconds — no account needed.`}
         </p>
-        {info.interest && (
-          <div className="inline-flex items-center gap-1.5 mt-3 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-[12px] font-semibold">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Reaching out about: {info.interest}
+        <div className="flex items-center gap-2 mt-3 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-[12px] font-semibold">
+            <Zap className="w-3.5 h-3.5" /> Only 3 required fields
+          </span>
+          {info.interest && (
+            <span className="inline-flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-[12px] font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Reaching out about: {info.interest}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* ─── Quick form (the required part) ─── */}
+      <div className="px-6 sm:px-10 pt-6">
+        <div className="flex items-baseline justify-between gap-3 flex-wrap">
+          <h2 className="text-[17px] font-extrabold tracking-tight text-[#0f172a]">The quick part</h2>
+          <span className="text-[11.5px] font-bold text-[#1E6B3C] bg-[#E9F5EC] border border-[#CBE8D6] rounded-full px-2.5 py-1">required · ~60 seconds</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-4">
+          <Field label="First name *"><Input value={f.firstName} onChange={(e) => set('firstName', e.target.value)} placeholder="Jordan" className="h-11" /></Field>
+          <Field label="Last name *"><Input value={f.lastName} onChange={(e) => set('lastName', e.target.value)} placeholder="Miles" className="h-11" /></Field>
+          <Field label="Phone *">
+            <Input value={f.phone ?? ''} onChange={(e) => set('phone', e.target.value)} placeholder="(555) 555-5555" className="h-11" />
+          </Field>
+          <Field label="Email *">
+            <Input type="email" value={f.email ?? ''} onChange={(e) => set('email', e.target.value)} placeholder="jordan@email.com" className="h-11" />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="What role are you looking for?">
+              <Input value={f.jobTitles ?? ''} onChange={(e) => set('jobTitles', e.target.value)} placeholder="RN, LPN, CT Tech, Surg Tech…" className="h-11" />
+            </Field>
+          </div>
+        </div>
+        <p className="text-[11.5px] text-[#94a3b8] mt-2.5">* Phone or email — either one is fine, we just need one way to reach you.</p>
+        {!quickValid && attempted && (
+          <p className="text-[12px] font-semibold text-[#E5484D] mt-2">
+            Add your first name, last name, and a phone number or email — so we know who we&apos;re talking to.
+          </p>
+        )}
+      </div>
+
+      {/* ─── Advanced details (optional, collapsed) ─── */}
+      <div className="px-6 sm:px-10 mt-7">
+        <button type="button" onClick={() => setAdvanced((a) => !a)}
+          aria-expanded={advanced}
+          className={`w-full flex items-center gap-3 rounded-2xl border px-4 py-3.5 text-left cursor-pointer transition-colors ${
+            advanced ? 'bg-[#f0faf2] border-[#9DDBB6]' : 'bg-[#f8fafc] border-[#e2e8f0] hover:border-[#b8c2d4]'
+          }`}>
+          <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${advanced ? 'bg-[#1F7A44] text-white' : 'bg-white border border-[#dbe4ee] text-[#1E6B3C]'}`}>
+            <Sparkles className="w-4 h-4" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[13.5px] font-extrabold text-[#0f172a]">
+              {advanced ? 'Advanced details (optional) — you can fold these away' : 'Add advanced details — optional'}
+            </span>
+            <span className="block text-[11.5px] text-[#64748b] mt-0.5">
+              Pay, locations, your real rotating schedule, notes… skip anything — it all helps us match you faster.
+            </span>
+          </span>
+          <ChevronDown className={`w-4 h-4 shrink-0 ml-auto text-[#64748b] transition-transform ${advanced ? 'rotate-180' : ''}`} />
+        </button>
+
+        {advanced && (
+          <div className="space-y-7 mt-5 pt-5 border-t border-dashed border-[#e2e8f0]">
+
+            {/* The opportunity */}
+            <Block title="The opportunity" sub="What kind of work are you actually looking for?">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Field label="Specialty (optional)">
+                    <Input value={f.specialty ?? ''} onChange={(e) => set('specialty', e.target.value)} placeholder="ICU, Med-Surg, Endoscopy…" className="h-11" />
+                  </Field>
+                  <Field label="Years of experience (optional)">
+                    <NumberInput value={f.experienceYears ?? 0} onChange={(v) => set('experienceYears', v)} step={0.5} placeholder="e.g. 5" className="h-11" />
+                  </Field>
+                </div>
+                <ChipRow label="Employment type — pick any" options={EMPLOYMENT_TYPE_OPTIONS} selected={f.employmentTypes ?? []}
+                  onToggle={(v) => set('employmentTypes', toggle(f.employmentTypes ?? [], v))} />
+                <ChipRow label="Shift" options={SHIFT_OPTIONS} selected={f.shifts ?? []}
+                  onToggle={(v) => set('shifts', toggle(f.shifts ?? [], v))} />
+                <RadioRow label="Work basis" options={Object.entries(WORK_BASIS_LABELS)} value={f.workBasis ?? 'any'}
+                  onChange={(v) => set('workBasis', v as ProspectData['workBasis'])} />
+                <ChipRow label="Settings you've worked in (optional)" options={WORK_SETTING_OPTIONS} selected={f.settingsWorkedIn ?? []}
+                  onToggle={(v) => set('settingsWorkedIn', toggle(f.settingsWorkedIn ?? [], v))} />
+              </div>
+            </Block>
+
+            {/* Pay */}
+            <Block title="Pay" sub="What compensation makes sense for you? Rough is fine.">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <Field label="Pay type">
+                    <SelectLike value={f.payType ?? 'hourly'} onChange={(v) => set('payType', v as ProspectData['payType'])}
+                      options={Object.entries(PAY_TYPE_LABELS)} />
+                  </Field>
+                  <Field label="Minimum pay">
+                    <NumberInput value={f.minPay ?? 0} onChange={(v) => set('minPay', v)} step={0.5} placeholder="e.g. 45" className="h-11" />
+                  </Field>
+                  <Field label="Desired pay (optional)">
+                    <NumberInput value={f.desiredPay ?? 0} onChange={(v) => set('desiredPay', v)} step={0.5} placeholder="e.g. 55" className="h-11" />
+                  </Field>
+                </div>
+                <Field label="How do you want to be paid?">
+                  <SelectLike value={f.payFrequency ?? 'weekly'} onChange={(v) => set('payFrequency', v as ProspectData['payFrequency'])}
+                    options={Object.entries(PAY_FREQUENCY_LABELS)} />
+                </Field>
+                <button type="button" onClick={() => set('payNegotiable', !f.payNegotiable)}
+                  className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
+                    f.payNegotiable ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0]'
+                  }`}>
+                  <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${f.payNegotiable ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
+                    {f.payNegotiable && <Check className="w-3 h-3 text-white" />}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#334155]">I&apos;m flexible on compensation</span>
+                </button>
+              </div>
+            </Block>
+
+            {/* Locations */}
+            <Block title="Locations" sub="Where would you actually work? Add as many as you like.">
+              <div className="space-y-4">
+                <RadioRow label="Travel preference" options={Object.entries(TRAVEL_LABELS)} value={f.travelPreference ?? 'travel'}
+                  onChange={(v) => set('travelPreference', v as ProspectData['travelPreference'])} />
+                <div className="space-y-2.5">
+                  {(f.locations ?? []).map((loc, i) => (
+                    <div key={i} className="flex items-end gap-2 rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-3.5 py-3">
+                      <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <Field label="City"><Input value={loc.city} onChange={(e) => setLoc(i, { city: e.target.value })} placeholder="Atlanta" className="h-10" /></Field>
+                        <Field label="State"><Input value={loc.state} onChange={(e) => setLoc(i, { state: e.target.value.toUpperCase().slice(0, 2) })} placeholder="GA" className="h-10" /></Field>
+                        <Field label="Radius (mi)">
+                          <NumberInput value={loc.radiusMiles ?? 0} onChange={(v) => setLoc(i, { radiusMiles: v || undefined })} step={5} placeholder="50" className="h-10" />
+                        </Field>
+                      </div>
+                      {(f.locations ?? []).length > 1 && (
+                        <Button variant="ghost" size="sm" onClick={() => set('locations', (f.locations ?? []).filter((_, j) => j !== i))}
+                          className="h-9 text-[#E5484D] hover:bg-[#FDEEEE] mb-0.5">Remove</Button>
+                      )}
+                    </div>
+                  ))}
+                  <Button variant="outline" onClick={() => set('locations', [...(f.locations ?? []), { city: '', state: '', radiusMiles: undefined }])}
+                    className="h-10 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
+                    <MapPin className="w-4 h-4" /> Add another location
+                  </Button>
+                </div>
+                <Field label="Earliest start date (optional)">
+                  <Input type="date" value={f.startDate ?? ''} onChange={(e) => set('startDate', e.target.value)} className="h-11" />
+                </Field>
+              </div>
+            </Block>
+
+            {/* Availability */}
+            <Block title="Your availability" sub="Healthcare schedules aren't Monday–Friday. Show us your real pattern.">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {([
+                    { mode: 'fixed', title: 'Same every week', sub: 'One repeating week' },
+                    { mode: 'cycle', title: 'Rotating schedule', sub: 'Repeats every 1–4 weeks' },
+                    { mode: 'unknown', title: 'Not released yet', sub: 'Schedule comes out in blocks' },
+                  ] as const).map((o) => (
+                    <button key={o.mode} type="button" onClick={() => setAvailability({ mode: o.mode })}
+                      className={`rounded-2xl border px-4 py-3 text-left cursor-pointer transition-colors ${
+                        availability.mode === o.mode ? 'bg-[#E9F5EC] border-[#9DDBB6]' : 'bg-[#f8fafc] border-[#e2e8f0] hover:border-[#b8c2d4]'
+                      }`}>
+                      <div className={`text-[13px] font-bold ${availability.mode === o.mode ? 'text-[#1E6B3C]' : 'text-[#334155]'}`}>{o.title}</div>
+                      <div className="text-[11.5px] text-[#94a3b8] mt-0.5">{o.sub}</div>
+                    </button>
+                  ))}
+                </div>
+
+                {availability.mode === 'unknown' && (
+                  <div className="rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-4 py-4 space-y-3">
+                    <Field label="How often is your schedule released?">
+                      <SelectLike value={availability.releaseCadence ?? 'biweekly'} onChange={(v) => setAvailability({ releaseCadence: v as Availability['releaseCadence'] })}
+                        options={[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['unpredictable', 'It varies']]} />
+                    </Field>
+                    <Field label="Anything we should know about your schedule? (optional)">
+                      <textarea value={availability.timeOffNotes ?? ''} onChange={(e) => setAvailability({ timeOffNotes: e.target.value })} rows={2} maxLength={500}
+                        placeholder="e.g. I pick up extra shifts when posted…"
+                        className="w-full rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
+                    </Field>
+                  </div>
+                )}
+
+                {availability.mode === 'fixed' && (
+                  <WeekEditor idx={0} week={(availability.weeks ?? [])[0] ?? { shift: 'day', window: '', days: Array(7).fill('available') as DayStatus[] }}
+                    label="Your week" onWeek={(p) => setWeek(0, p)} onCycleDay={(d) => cycleDay(0, d)} />
+                )}
+
+                {availability.mode === 'cycle' && (
+                  <>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-[0.6px] text-[#334155]">Repeats every</span>
+                      {([1, 2, 3, 4] as const).map((n) => (
+                        <button key={n} type="button" onClick={() => setCycleWeeks(n)}
+                          className={`h-8 px-3 rounded-lg text-[12px] font-bold border cursor-pointer transition-colors ${
+                            (availability.cycleWeeks ?? 2) === n ? 'bg-[#1F7A44] text-white border-[#1F7A44]' : 'bg-white border-[#d8dee9] text-[#64748b] hover:border-[#b8c2d4]'
+                          }`}>{n} week{n > 1 ? 's' : ''}</button>
+                      ))}
+                    </div>
+                    {(availability.weeks ?? weekInit(availability.cycleWeeks ?? 2)).map((w, i) => (
+                      <WeekEditor key={i} idx={i} week={w} label={`Week ${String.fromCharCode(65 + i)}`}
+                        onWeek={(p) => setWeek(i, p)} onCycleDay={(d) => cycleDay(i, d)} />
+                    ))}
+                  </>
+                )}
+
+                <button type="button" onClick={() => setAvailability({ openToExtraShifts: !availability.openToExtraShifts })}
+                  className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
+                    availability.openToExtraShifts ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0]'
+                  }`}>
+                  <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${availability.openToExtraShifts ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
+                    {availability.openToExtraShifts && <Check className="w-3 h-3 text-white" />}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#334155]">I&apos;m open to extra shifts on my days off</span>
+                </button>
+              </div>
+            </Block>
+
+            {/* Notes */}
+            <Block title="Anything else?" sub="Optional — what matters most in your next role?">
+              <textarea value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value)} rows={3} maxLength={3000}
+                placeholder="e.g. Level 1 trauma experience, no flu-season mandates, closer to family…"
+                className="w-full rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
+              <p className="text-[11.5px] text-[#94a3b8] mt-2 flex items-center gap-1.5">
+                <FileUp className="w-3.5 h-3.5 shrink-0" /> You can attach your resume right after you submit.
+              </p>
+            </Block>
           </div>
         )}
       </div>
 
-      {/* Stepper */}
-      <div className="px-6 sm:px-10 pt-5">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {STEPS.map((s, i) => (
-            <div key={s} className="flex items-center gap-1.5">
-              <span className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-bold border ${
-                i === step
-                  ? 'bg-[#1F7A44] text-white border-[#2E9E5B]'
-                  : i < step
-                    ? 'bg-[#E9F5EC] text-[#1E6B3C] border-[#CBE8D6]'
-                    : 'bg-[#f1f5f9] text-[#94a3b8] border-[#e2e8f0]'
-              }`}>
-                {i < step ? <Check className="w-3 h-3" /> : <span className="tabular-nums">{i + 1}</span>}
-                {i <= step ? s : <span className="hidden sm:inline">{s}</span>}
-              </span>
-              {i < STEPS.length - 1 && <span className="w-2 h-px bg-[#dbe2ec]" />}
-            </div>
-          ))}
+      {/* ─── Consent + submit ─── */}
+      <div className="px-6 sm:px-10 pt-7 pb-8">
+        <div className="rounded-2xl px-5 py-4" style={{ background: '#EDF5EF', borderLeft: '4px solid #4CAF50' }}>
+          <div className="text-[13px] font-extrabold" style={{ color: '#0F3D33' }}>Before you submit</div>
+          <div className="space-y-2 mt-2.5">
+            {[
+              'My information is accurate to the best of my knowledge.',
+              `I understand this profile is shared with ${info.company} for recruitment purposes.`,
+              'I can request changes or removal of my information at any time.',
+            ].map((t) => (
+              <div key={t} className="flex gap-2.5 items-start">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-[1px]" style={{ color: '#2E7D32' }} />
+                <p className="text-[11.5px] leading-relaxed m-0" style={{ color: '#333B37' }}>{t}</p>
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={() => setConsent(!consent)}
+            className="mt-3.5 flex items-center gap-2.5 cursor-pointer">
+            <span className={`w-5 h-5 rounded-md border flex items-center justify-center ${consent ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#94a3b8]'}`}>
+              {consent && <Check className="w-3 h-3 text-white" />}
+            </span>
+            <span className="text-[12.5px] font-bold text-[#0F3D33]">I agree to the above</span>
+          </button>
         </div>
-        <div className="h-1.5 rounded-full bg-[#eef1f6] mt-3 overflow-hidden">
-          <div className="h-full rounded-full transition-all" style={{ width: `${((step + 1) / STEPS.length) * 100}%`, background: 'linear-gradient(90deg,#7BC894,#1F7A44)' }} />
-        </div>
-      </div>
 
-      {/* Steps */}
-      <div className="px-6 sm:px-10 py-6">
-        {step === 0 && (
-          <Section title="Let&apos;s start with you" sub="So we know who we&apos;re talking to — phone or email, at least one.">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <Field label="First name *"><Input value={f.firstName} onChange={(e) => set('firstName', e.target.value)} placeholder="Jordan" className="h-11" /></Field>
-              <Field label="Last name *"><Input value={f.lastName} onChange={(e) => set('lastName', e.target.value)} placeholder="Miles" className="h-11" /></Field>
-              <Field label="Phone"><Input value={f.phone ?? ''} onChange={(e) => set('phone', e.target.value)} placeholder="(555) 555-5555" className="h-11" /></Field>
-              <Field label="Email"><Input type="email" value={f.email ?? ''} onChange={(e) => set('email', e.target.value)} placeholder="jordan@email.com" className="h-11" /></Field>
-              <Field label="Best time to connect"><Input value={f.bestTimeToConnect ?? ''} onChange={(e) => set('bestTimeToConnect', e.target.value)} placeholder="Weekdays after 3pm" className="h-11" /></Field>
-              <Field label="Time zone"><Input value={f.timeZone ?? ''} onChange={(e) => set('timeZone', e.target.value)} placeholder="Eastern" className="h-11" /></Field>
-            </div>
-            {!stepValid && attempted && (
-              <p className="text-[12px] font-semibold text-[#E5484D] mt-3">
-                Add your first name, last name, and a phone number or email — so we know who we&apos;re talking to.
-              </p>
-            )}
-          </Section>
+        {submitError && <p className="text-[13px] font-semibold text-[#E5484D] mt-3">{submitError}</p>}
+        {!consent && attempted && (
+          <p className="text-[12px] font-semibold text-[#E5484D] mt-3">Please confirm you agree before submitting.</p>
         )}
 
-        {step === 1 && (
-          <Section title="The opportunity" sub="What kind of work are you actually looking for?">
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <Field label="Job title(s)"><Input value={f.jobTitles ?? ''} onChange={(e) => set('jobTitles', e.target.value)} placeholder="RN, LPN, CT Tech…" className="h-11" /></Field>
-                <Field label="Specialty"><Input value={f.specialty ?? ''} onChange={(e) => set('specialty', e.target.value)} placeholder="ICU, Med-Surg, Endoscopy…" className="h-11" /></Field>
-              </div>
-              <ChipRow label="Employment type — pick any" options={EMPLOYMENT_TYPE_OPTIONS} selected={f.employmentTypes ?? []}
-                onToggle={(v) => set('employmentTypes', toggle(f.employmentTypes ?? [], v))} />
-              <ChipRow label="Shift" options={SHIFT_OPTIONS} selected={f.shifts ?? []}
-                onToggle={(v) => set('shifts', toggle(f.shifts ?? [], v))} />
-              <RadioRow label="Work basis" options={Object.entries(WORK_BASIS_LABELS)} value={f.workBasis ?? 'any'}
-                onChange={(v) => set('workBasis', v as ProspectData['workBasis'])} />
-              <ChipRow label="Settings you&apos;ve worked in (optional)" options={WORK_SETTING_OPTIONS} selected={f.settingsWorkedIn ?? []}
-                onToggle={(v) => set('settingsWorkedIn', toggle(f.settingsWorkedIn ?? [], v))} />
-              <Field label="Years of experience (optional)">
-                <NumberInput value={f.experienceYears ?? 0} onChange={(v) => set('experienceYears', v)} step={0.5} placeholder="e.g. 5" className="h-11" />
-              </Field>
-            </div>
-          </Section>
-        )}
-
-        {step === 2 && (
-          <Section title="Pay" sub="What compensation makes sense for you? Rough is fine.">
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <Field label="Pay type">
-                  <SelectLike value={f.payType ?? 'hourly'} onChange={(v) => set('payType', v as ProspectData['payType'])}
-                    options={Object.entries(PAY_TYPE_LABELS)} />
-                </Field>
-                <Field label="Minimum pay">
-                  <NumberInput value={f.minPay ?? 0} onChange={(v) => set('minPay', v)} step={0.5} placeholder="e.g. 45" className="h-11" />
-                </Field>
-                <Field label="Desired pay (optional)">
-                  <NumberInput value={f.desiredPay ?? 0} onChange={(v) => set('desiredPay', v)} step={0.5} placeholder="e.g. 55" className="h-11" />
-                </Field>
-              </div>
-              <Field label="How do you want to be paid?">
-                <SelectLike value={f.payFrequency ?? 'weekly'} onChange={(v) => set('payFrequency', v as ProspectData['payFrequency'])}
-                  options={Object.entries(PAY_FREQUENCY_LABELS)} />
-              </Field>
-              <button type="button" onClick={() => set('payNegotiable', !f.payNegotiable)}
-                className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
-                  f.payNegotiable ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0]'
-                }`}>
-                <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${f.payNegotiable ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
-                  {f.payNegotiable && <Check className="w-3 h-3 text-white" />}
-                </span>
-                <span className="text-[13px] font-semibold text-[#334155]">I&apos;m flexible on compensation</span>
-              </button>
-            </div>
-          </Section>
-        )}
-
-        {step === 3 && (
-          <Section title="Locations" sub="Where would you actually work? Add as many as you like.">
-            <div className="space-y-4">
-              <RadioRow label="Travel preference" options={Object.entries(TRAVEL_LABELS)} value={f.travelPreference ?? 'travel'}
-                onChange={(v) => set('travelPreference', v as ProspectData['travelPreference'])} />
-              <div className="space-y-2.5">
-                {(f.locations ?? []).map((loc, i) => (
-                  <div key={i} className="flex items-end gap-2 rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-3.5 py-3">
-                    <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      <Field label="City"><Input value={loc.city} onChange={(e) => setLoc(i, { city: e.target.value })} placeholder="Atlanta" className="h-10" /></Field>
-                      <Field label="State"><Input value={loc.state} onChange={(e) => setLoc(i, { state: e.target.value.toUpperCase().slice(0, 2) })} placeholder="GA" className="h-10" /></Field>
-                      <Field label="Radius (mi)">
-                        <NumberInput value={loc.radiusMiles ?? 0} onChange={(v) => setLoc(i, { radiusMiles: v || undefined })} step={5} placeholder="50" className="h-10" />
-                      </Field>
-                    </div>
-                    {(f.locations ?? []).length > 1 && (
-                      <Button variant="ghost" size="sm" onClick={() => set('locations', (f.locations ?? []).filter((_, j) => j !== i))}
-                        className="h-9 text-[#E5484D] hover:bg-[#FDEEEE] mb-0.5">Remove</Button>
-                    )}
-                  </div>
-                ))}
-                <Button variant="outline" onClick={() => set('locations', [...(f.locations ?? []), { city: '', state: '', radiusMiles: undefined }])}
-                  className="h-10 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
-                  <MapPin className="w-4 h-4" /> Add another location
-                </Button>
-              </div>
-              <Field label="Earliest start date (optional)">
-                <Input type="date" value={f.startDate ?? ''} onChange={(e) => set('startDate', e.target.value)} className="h-11" />
-              </Field>
-            </div>
-          </Section>
-        )}
-
-        {step === 4 && (
-          <Section title="Your availability" sub="Healthcare schedules aren&apos;t Monday–Friday. Show us your real pattern.">
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {([
-                  { mode: 'fixed', title: 'Same every week', sub: 'One repeating week' },
-                  { mode: 'cycle', title: 'Rotating schedule', sub: 'Repeats every 1–4 weeks' },
-                  { mode: 'unknown', title: 'Not released yet', sub: 'Schedule comes out in blocks' },
-                ] as const).map((o) => (
-                  <button key={o.mode} type="button" onClick={() => setAvailability({ mode: o.mode })}
-                    className={`rounded-2xl border px-4 py-3 text-left cursor-pointer transition-colors ${
-                      availability.mode === o.mode ? 'bg-[#E9F5EC] border-[#9DDBB6]' : 'bg-[#f8fafc] border-[#e2e8f0] hover:border-[#b8c2d4]'
-                    }`}>
-                    <div className={`text-[13px] font-bold ${availability.mode === o.mode ? 'text-[#1E6B3C]' : 'text-[#334155]'}`}>{o.title}</div>
-                    <div className="text-[11.5px] text-[#94a3b8] mt-0.5">{o.sub}</div>
-                  </button>
-                ))}
-              </div>
-
-              {availability.mode === 'unknown' && (
-                <div className="rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-4 py-4 space-y-3">
-                  <Field label="How often is your schedule released?">
-                    <SelectLike value={availability.releaseCadence ?? 'biweekly'} onChange={(v) => setAvailability({ releaseCadence: v as Availability['releaseCadence'] })}
-                      options={[['weekly', 'Weekly'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Monthly'], ['unpredictable', 'It varies']]} />
-                  </Field>
-                  <Field label="Anything we should know about your schedule? (optional)">
-                    <textarea value={availability.timeOffNotes ?? ''} onChange={(e) => setAvailability({ timeOffNotes: e.target.value })} rows={2} maxLength={500}
-                      placeholder="e.g. I pick up extra shifts when posted…"
-                      className="w-full rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
-                  </Field>
-                </div>
-              )}
-
-              {availability.mode === 'fixed' && (
-                <WeekEditor idx={0} week={(availability.weeks ?? [])[0] ?? { shift: 'day', window: '', days: Array(7).fill('available') as DayStatus[] }}
-                  label="Your week" onWeek={(p) => setWeek(0, p)} onCycleDay={(d) => cycleDay(0, d)} />
-              )}
-
-              {availability.mode === 'cycle' && (
-                <>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.6px] text-[#334155]">Repeats every</span>
-                    {([1, 2, 3, 4] as const).map((n) => (
-                      <button key={n} type="button" onClick={() => setCycleWeeks(n)}
-                        className={`h-8 px-3 rounded-lg text-[12px] font-bold border cursor-pointer transition-colors ${
-                          (availability.cycleWeeks ?? 2) === n ? 'bg-[#1F7A44] text-white border-[#1F7A44]' : 'bg-white border-[#d8dee9] text-[#64748b] hover:border-[#b8c2d4]'
-                        }`}>{n} week{n > 1 ? 's' : ''}</button>
-                    ))}
-                  </div>
-                  {(availability.weeks ?? weekInit(availability.cycleWeeks ?? 2)).map((w, i) => (
-                    <WeekEditor key={i} idx={i} week={w} label={`Week ${String.fromCharCode(65 + i)}`}
-                      onWeek={(p) => setWeek(i, p)} onCycleDay={(d) => cycleDay(i, d)} />
-                  ))}
-                </>
-              )}
-
-              <button type="button" onClick={() => setAvailability({ openToExtraShifts: !availability.openToExtraShifts })}
-                className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
-                  availability.openToExtraShifts ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0]'
-                }`}>
-                <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${availability.openToExtraShifts ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
-                  {availability.openToExtraShifts && <Check className="w-3 h-3 text-white" />}
-                </span>
-                <span className="text-[13px] font-semibold text-[#334155]">I&apos;m open to extra shifts on my days off</span>
-              </button>
-            </div>
-          </Section>
-        )}
-
-        {step === 5 && (
-          <Section title="Anything else?" sub="Optional — plus your resume if you have it handy.">
-            <div className="space-y-4">
-              <Field label="What matters most in your next role? (optional)">
-                <textarea value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value)} rows={3} maxLength={3000}
-                  placeholder="e.g. Level 1 trauma experience, no flu-season mandates, closer to family…"
-                  className="w-full rounded-xl border border-[#d8dee9] px-3.5 py-2.5 text-[14px] outline-none focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] resize-none" />
-              </Field>
-
-              <div className="rounded-2xl border border-[#eaeef5] bg-[#f8fafc] px-4 py-3.5">
-                <div className="text-[11px] font-extrabold uppercase tracking-[0.7px] text-[#334155] flex items-center gap-1.5">
-                  <FileUp className="w-3.5 h-3.5" /> Resume <span className="text-[#94a3b8] font-semibold">(optional)</span>
-                </div>
-                {resumeState.status === 'done' ? (
-                  <div className="mt-2.5 flex items-center gap-2 bg-[#E9F5EC] border border-[#a7f3d0] text-[#2E9E5B] rounded-xl px-3.5 py-2.5 text-[13px] font-semibold">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" /> {resumeState.message} ready to send
-                  </div>
-                ) : (
-                  <>
-                    <input id="resume-input" type="file" accept=".pdf,.doc,.docx" className="hidden"
-                      onChange={(e) => uploadResume(e.target.files?.[0] ?? null)} />
-                    <Button variant="outline" disabled={resumeState.status === 'busy'}
-                      onClick={() => document.getElementById('resume-input')?.click()}
-                      className="mt-2.5 w-full h-10 border-dashed border-[#9DDBB6] bg-white text-[#1E6B3C] font-bold gap-2">
-                      {resumeState.status === 'busy' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
-                      Attach PDF or DOC (max 4 MB)
-                    </Button>
-                    {resumeState.status === 'error' && <p className="text-[12px] font-semibold text-[#E5484D] mt-2">{resumeState.message}</p>}
-                  </>
-                )}
-              </div>
-
-              {/* Consent */}
-              <div className="rounded-2xl px-5 py-4" style={{ background: '#EDF5EF', borderLeft: '4px solid #4CAF50' }}>
-                <div className="text-[13px] font-extrabold" style={{ color: '#0F3D33' }}>Before you submit</div>
-                <div className="space-y-2 mt-2.5">
-                  {[
-                    'My information is accurate to the best of my knowledge.',
-                    `I understand this profile is shared with ${info.company} for recruitment purposes.`,
-                    'I can request changes or removal of my information at any time.',
-                  ].map((t) => (
-                    <div key={t} className="flex gap-2.5 items-start">
-                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-[1px]" style={{ color: '#2E7D32' }} />
-                      <p className="text-[11.5px] leading-relaxed m-0" style={{ color: '#333B37' }}>{t}</p>
-                    </div>
-                  ))}
-                </div>
-                <button type="button" onClick={() => setConsent(!consent)}
-                  className="mt-3.5 flex items-center gap-2.5 cursor-pointer">
-                  <span className={`w-5 h-5 rounded-md border flex items-center justify-center ${consent ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#94a3b8]'}`}>
-                    {consent && <Check className="w-3 h-3 text-white" />}
-                  </span>
-                  <span className="text-[12.5px] font-bold text-[#0F3D33]">I agree to the above</span>
-                </button>
-              </div>
-              {submitError && <p className="text-[13px] font-semibold text-[#E5484D]">{submitError}</p>}
-            </div>
-          </Section>
-        )}
-
-        {/* Nav */}
-        <div className="flex items-center justify-between gap-3 mt-7 pt-5 border-t border-[#eef1f6]">
-          <Button variant="ghost" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}
-            className="gap-1.5 font-bold text-[#64748b]">
-            <ArrowLeft className="w-4 h-4" /> Back
-          </Button>
-          {step < STEPS.length - 1 ? (
-            <Button onClick={next} className="font-bold gap-1.5 h-11 px-5"
-              style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
-              Continue <ArrowRight className="w-4 h-4" />
-            </Button>
-          ) : (
-            <Button onClick={submit} disabled={busy || !consent} className="font-bold gap-1.5 h-11 px-5"
-              style={busy || !consent ? undefined : { background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              Submit my profile
-            </Button>
-          )}
-        </div>
+        <Button onClick={submit} disabled={busy} className="font-bold gap-2 h-12 px-6 w-full sm:w-auto mt-4"
+          style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)', boxShadow: '0 4px 14px rgba(31,122,68,0.30)' }}>
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          Send my preferences
+        </Button>
         <p className="text-[11.5px] text-[#64748b] mt-3 flex items-center gap-1.5">
           <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
           Your answers save automatically on this device — you can finish later.
@@ -565,13 +562,6 @@ export function ProspectFill({ token }: { token: string }) {
       </div>
     </Shell>
   )
-
-  function setLoc(i: number, patch: Partial<LocationPref>) {
-    setF((s) => ({
-      ...s,
-      locations: (s.locations ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l)),
-    }))
-  }
 }
 
 function toggle(list: string[], v: string): string[] {
@@ -580,11 +570,11 @@ function toggle(list: string[], v: string): string[] {
 
 // ─── small building blocks ───────────────────────────────────────────
 
-function Section({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+function Block({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <div>
-      <h2 className="text-[17px] font-extrabold tracking-tight text-[#0f172a]">{title}</h2>
-      <p className="text-[12.5px] text-[#64748b] mt-1 mb-4 leading-relaxed">{sub}</p>
+      <h3 className="text-[15px] font-extrabold tracking-tight text-[#0f172a]">{title}</h3>
+      <p className="text-[12.5px] text-[#64748b] mt-0.5 mb-3.5 leading-relaxed">{sub}</p>
       {children}
     </div>
   )
