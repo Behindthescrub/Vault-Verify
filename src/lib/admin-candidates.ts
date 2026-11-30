@@ -3,6 +3,7 @@
 // source of entry tagged. Shared by /api/admin/candidates and its CSV export.
 import { db } from '@/lib/db'
 import { paySummary, locationsSummary, availabilitySummary, type ProspectData } from '@/lib/prospect'
+import { STAGE_LABELS, type Stage } from '@/lib/pipeline'
 
 export type AdminCandidateKind = 'checklist' | 'prospect'
 
@@ -46,6 +47,13 @@ const PROSPECT_STATUS_LABELS: Record<string, string> = {
   submitted: 'New', contacted: 'Contacted', archived: 'Archived',
 }
 
+// ATS stage labels (source of truth for prospects since the ATS upgrade)
+function prospectStatusLabel(p: { stage: string; status: string }): string {
+  const stage = STAGE_LABELS[p.stage as Stage]
+  if (stage && p.stage !== 'new') return stage
+  return PROSPECT_STATUS_LABELS[p.status] ?? p.stage
+}
+
 export async function buildCandidateRows(): Promise<AdminCandidateRow[]> {
   const [checklists, prospects] = await Promise.all([
     db.checklist.findMany({
@@ -60,7 +68,7 @@ export async function buildCandidateRows(): Promise<AdminCandidateRow[]> {
     db.prospect.findMany({
       select: {
         id: true, source: true, candidateName: true, candidateEmail: true,
-        candidatePhone: true, dataJson: true, status: true, submittedAt: true,
+        candidatePhone: true, dataJson: true, stage: true, status: true, submittedAt: true,
         createdAt: true, resumeFilename: true,
         user: { select: { email: true, company: true } },
       },
@@ -125,8 +133,8 @@ export async function buildCandidateRows(): Promise<AdminCandidateRow[]> {
       locations: locationsSummary(d),
       availability: availabilitySummary(d?.availability ?? null),
       hasResume: !!p.resumeFilename,
-      status: p.status,
-      statusLabel: PROSPECT_STATUS_LABELS[p.status] ?? p.status,
+      status: p.stage,
+      statusLabel: prospectStatusLabel(p),
       avgRating: null,
       notes: d?.notes ?? '',
       recruiterEmail: p.user.email,

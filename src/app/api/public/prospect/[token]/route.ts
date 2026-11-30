@@ -4,16 +4,17 @@ import { db } from '@/lib/db'
 type Params = { params: Promise<{ token: string }> }
 
 // GET /api/public/prospect/[token] — public candidate view (no auth).
-// Resolves the recruiter's ONE shared link first; falls back to the older
-// per-candidate links so links already shared keep working.
+// Works for the recruiter's permanent primary link AND any extra channel
+// link (LinkedIn / WhatsApp / Facebook / SMS / Email / Other). Falls back to
+// the older per-candidate links so links already shared keep working.
 // Never exposes recruiter-internal remarks or labels.
 export async function GET(_req: NextRequest, { params }: Params) {
   const { token } = await params
 
-  // 1) Shared recruiter link — one link, many candidates. Count the open.
+  // 1) Share links — one link, many candidates. Count the open.
   const link = await db.prospectLink.findUnique({ where: { token } })
   if (link) {
-    if (link.revokedAt) {
+    if (link.revokedAt || link.archivedAt) {
       return NextResponse.json({ error: 'This link is no longer active.' }, { status: 404 })
     }
     await db.prospectLink

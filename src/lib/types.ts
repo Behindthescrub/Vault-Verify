@@ -14,6 +14,11 @@ export type UserSettings = {
   defaultOnboardingPct: number
   minW2: number
   otEnabled: boolean
+  // BYOK AI assistant (masked — the raw key never leaves the server)
+  aiProvider: string | null
+  aiApiKeySet: boolean
+  aiApiKeyMasked: string | null
+  aiProviderLabel: string | null
 }
 
 export type ChecklistSummary = {
@@ -203,4 +208,110 @@ export type AdminCandidatesStats = {
   prospectLinks: number
   manualAdds: number
   thisWeek: number
+}
+
+// ─── ATS (candidates + prospect links + follow-ups) ─────────────────
+
+export type ProspectListRow = {
+  id: string
+  token: string
+  source: string // link | manual
+  channel: string // primary | linkedin | whatsapp | facebook | sms | email | other | manual | earlier
+  label: string | null
+  candidateName: string | null
+  candidateEmail: string | null
+  candidatePhone: string | null
+  interest: string | null
+  remarks: string
+  status: string // legacy
+  stage: string
+  lastContactedAt: string | null
+  lastViewedAt: string | null
+  nextFollowUpAt: string | null
+  data: import('./prospect').ProspectData | null
+  hasResume: boolean
+  resumeFilename: string | null
+  resumeSize: number | null
+  submittedAt: string | null
+  createdAt: string
+}
+
+export type ProspectNoteRow = {
+  id: string
+  kind: string // note | contact | stage | system
+  body: string
+  contactedAt: string
+  createdAt: string
+}
+
+export type StageHistoryRow = {
+  id: string
+  fromStage: string | null
+  toStage: string
+  note: string | null
+  createdAt: string
+}
+
+export type ProspectDetailRow = ProspectListRow & {
+  notes: ProspectNoteRow[]
+  stageHistory: StageHistoryRow[]
+  followUps: FollowUpRow[]
+}
+
+export type ProspectLinkRow = {
+  id: string
+  token: string
+  channel: string // primary | linkedin | whatsapp | facebook | sms | email | other
+  label: string | null
+  views: number
+  submissions: number
+  resumes: number
+  phone: number
+  email: number
+  both: number
+  lastViewedAt: string | null
+  archivedAt: string | null
+  createdAt: string
+}
+
+export type ProspectLinksOverall = {
+  opens: number
+  submissions: number
+  resumes: number
+  phone: number
+  email: number
+  both: number
+  lastViewedAt: string | null
+  unattributed: number
+}
+
+export type FollowUpRow = {
+  id: string
+  title: string
+  notes: string | null
+  dueAt: string
+  doneAt: string | null
+  source: string // manual | ai-suggested | system
+  prospectId: string | null
+  prospectName?: string | null
+  prospectStage?: string | null
+}
+
+export type FollowUpNudge = {
+  prospectId: string
+  candidateName: string
+  lastContactedAt: string
+  daysSince: number
+  message: string
+}
+
+export type DuplicateMatchRow = {
+  id: string
+  candidateName: string | null
+  candidateEmail: string | null
+  candidatePhone: string | null
+  stage: string
+  createdAt: string
+  submittedAt: string | null
+  matchedOn: 'phone' | 'email'
 }

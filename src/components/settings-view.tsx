@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { NumberInput } from '@/components/number-input'
 import { api } from '@/lib/client-api'
 import type { AppUser, UserSettings } from '@/lib/types'
-import { Briefcase, Check, Image as ImageIcon, Loader2, Settings2 } from 'lucide-react'
+import { Briefcase, Check, ExternalLink, Image as ImageIcon, Loader2, Settings2, Sparkles } from 'lucide-react'
 
 type Props = {
   user: AppUser
@@ -24,6 +24,12 @@ export function SettingsView({ user, settings, onSettingsChange }: Props) {
   const [onboarding, setOnboarding] = useState(settings.defaultOnboardingPct ?? 22)
   const [minW2, setMinW2] = useState(settings.minW2 ?? 15)
   const [otDefault, setOtDefault] = useState(settings.otEnabled ?? false)
+  // BYOK AI assistant (free tiers: Groq / Google AI)
+  const [aiProvider, setAiProvider] = useState<'groq' | 'google'>(settings.aiProvider === 'google' ? 'google' : settings.aiProvider === 'groq' ? 'groq' : 'groq')
+  const [aiKey, setAiKey] = useState('') // left blank = keep the saved key
+  const [aiTestMsg, setAiTestMsg] = useState('')
+  const [aiTestKind, setAiTestKind] = useState<'ok' | 'err' | ''>('')
+  const [aiTesting, setAiTesting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [savedMsg, setSavedMsg] = useState('')
   const [error, setError] = useState('')
@@ -46,24 +52,49 @@ export function SettingsView({ user, settings, onSettingsChange }: Props) {
     setError('')
     setSavedMsg('')
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         companyName: companyName.trim() || null,
         companyLogoUrl: logoUrl,
         defaultOnboardingPct: onboarding,
         minW2,
         otEnabled: otDefault,
+        aiProvider,
       }
+      if (aiKey.trim() !== '') payload.aiApiKey = aiKey.trim()
       const data = await api<{ settings: UserSettings }>('/api/settings', {
         method: 'PUT',
         body: JSON.stringify(payload),
       })
       onSettingsChange(data.settings)
+      setAiKey('')
       setSavedMsg('Settings saved.')
       setTimeout(() => setSavedMsg(''), 3000)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function testAi() {
+    setAiTesting(true)
+    setAiTestMsg('')
+    setAiTestKind('')
+    try {
+      const d = await api<{ ok: boolean; reply?: string; error?: string }>('/api/ai/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: aiProvider,
+          ...(aiKey.trim() !== '' ? { apiKey: aiKey.trim() } : {}),
+        }),
+      })
+      setAiTestKind(d.ok ? 'ok' : 'err')
+      setAiTestMsg(d.ok ? (d.reply ?? 'Connected.') : (d.error ?? 'Failed.'))
+    } catch (e) {
+      setAiTestKind('err')
+      setAiTestMsg(e instanceof Error ? e.message : 'Test failed')
+    } finally {
+      setAiTesting(false)
     }
   }
 
@@ -143,6 +174,57 @@ export function SettingsView({ user, settings, onSettingsChange }: Props) {
               <p className="text-[11.5px] text-[#94a3b8] mt-2">Shown in the calculator header instead of the default icon.</p>
             </div>
           </div>
+        </div>
+
+        {/* AI assistant (BYOK) */}
+        <div className="px-6 sm:px-7 py-5">
+          <h2 className="text-[13px] font-extrabold uppercase tracking-[0.6px] text-[#334155] mb-1 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[#1F7A44]" /> AI assistant
+          </h2>
+          <p className="text-[12px] text-[#94a3b8] mb-3.5">
+            Optional — bring your own free API key. Everything works without it: the paste box and search run locally, and AI only cleans up what they can&apos;t parse. One call only when needed, never on a schedule.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Provider</Label>
+              <div className="flex gap-2 mt-1.5">
+                {(['groq', 'google'] as const).map((p) => (
+                  <button key={p} type="button" onClick={() => setAiProvider(p)}
+                    className={`flex-1 h-11 rounded-xl border text-[13px] font-extrabold cursor-pointer transition-colors ${
+                      aiProvider === p ? 'bg-[#E9F5EC] border-[#9DDBB6] text-[#1E6B3C]' : 'bg-white border-[#d8dee9] text-[#64748b] hover:border-[#b8c2d4]'
+                    }`}>
+                    {p === 'groq' ? 'Groq (fast, free tier)' : 'Google AI (Gemini)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="ai-key" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">
+                API key {settings.aiApiKeySet && <span className="text-[#1F7A44] normal-case">· saved ({settings.aiApiKeyMasked})</span>}
+              </Label>
+              <Input id="ai-key" type="password" value={aiKey} onChange={(e) => setAiKey(e.target.value)}
+                placeholder={settings.aiApiKeySet ? 'Leave blank to keep the saved key' : 'Paste your API key'}
+                className="h-11 mt-1.5" maxLength={300} autoComplete="off" />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 mt-3.5 flex-wrap">
+            <Button variant="outline" size="sm" className="h-9 font-bold gap-2" onClick={testAi} disabled={aiTesting || (!settings.aiApiKeySet && aiKey.trim() === '')}>
+              {aiTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              Test connection
+            </Button>
+            <a href={aiProvider === 'groq' ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey'} target="_blank" rel="noreferrer"
+              className="text-[11.5px] font-bold text-[#1E6B3C] hover:underline inline-flex items-center gap-1">
+              Get a free key <ExternalLink className="w-3 h-3" />
+            </a>
+            {aiTestMsg && (
+              <span className={`text-[12px] font-semibold ${aiTestKind === 'ok' ? 'text-[#1F7A44]' : 'text-[#E5484D]'}`}>{aiTestMsg}</span>
+            )}
+          </div>
+          <p className="text-[11px] text-[#94a3b8] mt-2.5">
+            The key is stored for your account only, masked everywhere and never shown in the browser again.
+          </p>
         </div>
 
         {/* Save */}

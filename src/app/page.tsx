@@ -11,8 +11,11 @@ import { SettingsView } from '@/components/settings-view'
 import { PublicFill } from '@/components/public-fill'
 import { ProspectsView } from '@/components/prospects-view'
 import { ProspectFill } from '@/components/prospect-fill'
+import { CalendarView } from '@/components/calendar-view'
+import { CandidateDetail } from '@/components/candidate-detail'
+import { TodayPopup } from '@/components/today-popup'
 import { api } from '@/lib/client-api'
-import type { AppUser, UserSettings } from '@/lib/types'
+import type { AppUser, UserSettings, FollowUpRow } from '@/lib/types'
 
 type View =
   | { kind: 'tab'; tab: Tab }
@@ -26,6 +29,10 @@ const DEFAULT_SETTINGS: UserSettings = {
   defaultOnboardingPct: 22,
   minW2: 15,
   otEnabled: false,
+  aiProvider: null,
+  aiApiKeySet: false,
+  aiApiKeyMasked: null,
+  aiProviderLabel: null,
 }
 
 export default function Home() {
@@ -37,6 +44,14 @@ export default function Home() {
   const [view, setView] = useState<View>({ kind: 'tab', tab: 'checklists' })
   // Prefill for the New-checklist wizard opened from a submitted prospect
   const [checklistPrefill, setChecklistPrefill] = useState<{ name: string; email?: string; specialty?: string } | null>(null)
+  // Global candidate drawer (opened from the table, calendar, bell, popup)
+  const [openCandidateId, setOpenCandidateId] = useState<string | null>(null)
+  // Bell refresh signal
+  const [bellKey, setBellKey] = useState(0)
+  // Morning "today's follow-ups" popup (first login of the ET day)
+  const [todayRows, setTodayRows] = useState<FollowUpRow[] | null>(null)
+
+  const pingBell = useCallback(() => setBellKey((k) => k + 1), [])
 
   useEffect(() => {
     // Public candidate links: /?c=<checklist token> · /?p=<prospect token>
@@ -51,6 +66,19 @@ export default function Home() {
         if (d.user) {
           setUser(d.user)
           if (d.settings) setSettings({ ...DEFAULT_SETTINGS, ...d.settings })
+          // First login of the ET day → today's follow-ups popup
+          api<{ followUps: FollowUpRow[] }>('/api/followups?range=day')
+            .then((f) => {
+              const open = f.followUps.filter((r) => !r.doneAt)
+              if (open.length === 0) return
+              const key = `vv-todopop-${d.user!.id}-${new Date().toISOString().slice(0, 10)}`
+              try {
+                if (localStorage.getItem(key)) return
+                localStorage.setItem(key, '1')
+              } catch { /* storage blocked — still show */ }
+              setTodayRows(open)
+            })
+            .catch(() => {})
         }
       })
       .catch(() => {})
@@ -63,12 +91,19 @@ export default function Home() {
     api<{ settings: UserSettings | null }>('/api/auth/me')
       .then((d) => { if (d.settings) setSettings({ ...DEFAULT_SETTINGS, ...d.settings }) })
       .catch(() => {})
+    api<{ followUps: FollowUpRow[] }>('/api/followups?range=day')
+      .then((f) => {
+        const open = f.followUps.filter((r) => !r.doneAt)
+        if (open.length > 0) setTodayRows(open)
+      })
+      .catch(() => {})
   }, [])
 
   const onLogout = useCallback(async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setUser(null)
     setView({ kind: 'tab', tab: 'checklists' })
+    setTodayRows(null)
   }, [])
 
   const onSettingsChange = useCallback((patch: Partial<UserSettings>) => {
@@ -114,10 +149,17 @@ export default function Home() {
     } else if (view.tab === 'prospects') {
       content = (
         <ProspectsView
-          onSendChecklist={(candidate) => {
-            setChecklistPrefill(candidate)
-            setView({ kind: 'tab', tab: 'checklists' })
-          }}
+          openCandidateId={openCandidateId}
+          onOpenCandidate={setOpenCandidateId}
+          aiConfigured={settings.aiApiKeySet}
+          aiProviderLabel={settings.aiProviderLabel}
+        />
+      )
+    } else if (view.tab === 'calendar') {
+      content = (
+        <CalendarView
+          onOpenCandidate={setOpenCandidateId}
+          onRefreshBell={pingBell}
         />
       )
     } else if (view.tab === 'calculator') {
@@ -147,11 +189,37 @@ export default function Home() {
     <div className="min-h-screen flex flex-col" style={{ background: 'linear-gradient(180deg,#f6f8fc, #eef2f9)' }}>
       <TopBar
         user={user}
-        tab={view.kind === 'tab' ? view.tab : view.kind === 'manual-entry' ? 'checklists' : 'checklists'}
+        tab={view.kind === 'tab' ? view.tab : 'checklists'}
         onTab={(t) => setView({ kind: 'tab', tab: t })}
         onLogout={onLogout}
+        onOpenCalendar={() => setView({ kind: 'tab', tab: 'calendar' })}
+        onOpenCandidate={(id) => {
+          setView({ kind: 'tab', tab: 'prospects' })
+          setOpenCandidateId(id)
+        }}
+        bellRefreshKey={bellKey}
       />
       <main className="flex-1 w-full px-4 sm:px-6 py-7">{content}</main>
+
+      {/* Global candidate drawer */}
+      <CandidateDetail
+        candidateId={openCandidateId}
+        onClose={() => setOpenCandidateId(null)}
+        onChanged={() => pingBell()}
+        onSendChecklist={(candidate) => {
+          setChecklistPrefill(candidate)
+          setView({ kind: 'tab', tab: 'checklists' })
+        }}
+      />
+
+      {/* Morning popup — first login of the ET day */}
+      <TodayPopup
+        rows={todayRows}
+        onClose={() => setTodayRows(null)}
+        onOpenCalendar={() => { setTodayRows(null); setView({ kind: 'tab', tab: 'calendar' }) }}
+        onDone={() => pingBell()}
+      />
+
       <Footer />
     </div>
   )

@@ -204,16 +204,16 @@ try {
     check('status regression blocked', rowA3?.status === 'contacted', `got ${rowA3?.status}`)
   }
 
-  // ─── 12. regenerate the link ──────────────────────────────────────
+  // ─── 12. the main link is PERMANENT (ATS upgrade) ────────────────
+  // Regeneration is gone on purpose: one permanent link per account from
+  // day one. The endpoint answers 410 and the live link never changes.
   const regen = await apiFetch('/api/prospects/link', { method: 'POST', json: true, body: JSON.stringify({ confirm: true }) })
-  check('regenerate 200 with fresh token', regen.status === 200 && regen.body?.link?.token && regen.body?.link?.token !== linkToken1)
+  check('regenerate rejected 410 — permanent link', regen.status === 410, `status=${regen.status}`)
   const pubOld = await apiFetch(`/api/public/prospect/${linkToken1}`, { noAuth: true })
-  check('old link dead after regenerate 404', pubOld.status === 404, `status=${pubOld.status}`)
-  const pubNew = await apiFetch(`/api/public/prospect/${regen.body?.link?.token}`, { noAuth: true })
-  check('new link live 200', pubNew.status === 200 && pubNew.body?.prospect?.mode === 'link')
+  check('main link still live after regen attempt', pubOld.status === 200 && pubOld.body?.prospect?.mode === 'link', `status=${pubOld.status}`)
   const regenNoConfirm = await apiFetch('/api/prospects/link', { method: 'POST', json: true, body: JSON.stringify({}) })
-  check('regenerate without confirm 400', regenNoConfirm.status === 400, `status=${regenNoConfirm.status}`)
-  check('candidates survive regenerate', (await apiFetch('/api/prospects')).body?.prospects?.some((p) => p.id === rowB?.id))
+  check('regenerate without confirm also 410', regenNoConfirm.status === 410, `status=${regenNoConfirm.status}`)
+  check('candidates survive regen attempt', (await apiFetch('/api/prospects')).body?.prospects?.some((p) => p.id === rowB?.id))
 
   console.log(`\n${passed} passed, ${failed} failed`)
 } catch (e) {

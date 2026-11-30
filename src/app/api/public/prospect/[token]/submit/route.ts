@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { prospectDataSchema } from '@/lib/prospect-schema'
+import { findDuplicates } from '@/lib/dedupe'
 import type { ProspectData } from '@/lib/prospect'
 
 type Params = { params: Promise<{ token: string }> }
@@ -10,8 +11,10 @@ type Params = { params: Promise<{ token: string }> }
 // contact method (phone or email) and explicit consent.
 //
 // Shared-link mode: every submission creates a NEW candidate row for the
-// recruiter who owns the link (one link → many candidates). Legacy
-// per-candidate links still update their own row once.
+// recruiter who owns the link — UNLESS the same person already exists
+// (same email or same phone last-10); then their existing row is updated
+// in place (fresher answers win) instead of creating a duplicate.
+// Legacy per-candidate links still update their own row once.
 export async function POST(req: NextRequest, { params }: Params) {
   const { token } = await params
   try {
@@ -29,14 +32,53 @@ export async function POST(req: NextRequest, { params }: Params) {
 
     const now = new Date()
 
-    // 1) Shared recruiter link — create a fresh candidate row per submit.
+    // 1) Shared recruiter link — a fresh candidate row per submit (deduped).
     const link = await db.prospectLink.findUnique({ where: { token } })
     if (link) {
-      if (link.revokedAt) {
+      if (link.revokedAt || link.archivedAt) {
         return NextResponse.json({ error: 'This link is no longer active.' }, { status: 410 })
       }
-      const data: ProspectData = { ...d }
       const fullName = `${d.firstName} ${d.lastName}`.trim()
+
+      const dup = (await findDuplicates(link.userId, { email: d.email, phone: d.phone }))[0]
+      if (dup) {
+        // Same person again — refresh their existing record, keep their stage
+        // and timeline, note the update. New answers win; old extras stay.
+        const existing = await db.prospect.findUnique({ where: { id: dup.id } })
+        if (existing) {
+          const oldData: Partial<ProspectData> = existing.dataJson
+            ? (() => { try { return JSON.parse(existing.dataJson) as Partial<ProspectData> } catch { return {} } })()
+            : {}
+          const merged: ProspectData = { ...oldData, ...d } as ProspectData
+          await db.prospect.update({
+            where: { id: existing.id },
+            data: {
+              dataJson: JSON.stringify(merged),
+              candidateName: fullName || existing.candidateName,
+              candidateEmail: d.email || existing.candidateEmail,
+              candidatePhone: d.phone || existing.candidatePhone,
+              submittedAt: now,
+              status: existing.status === 'created' || existing.status === 'sent' || existing.status === 'viewed'
+                ? 'submitted'
+                : existing.status,
+            },
+          })
+          await db.prospectNote.create({
+            data: {
+              prospectId: existing.id,
+              kind: 'system',
+              body: `Profile updated — re-submitted via the share link${link.channel !== 'primary' ? ` (${link.channel})` : ''}.`,
+              contactedAt: now,
+            },
+          }).catch(() => {})
+          await db.prospectLink
+            .update({ where: { id: link.id }, data: { submissions: { increment: 1 } } })
+            .catch(() => {})
+          return NextResponse.json({ ok: true, submittedAt: now.toISOString(), token: existing.token, updated: true })
+        }
+      }
+
+      const data: ProspectData = { ...d }
       const prospect = await db.prospect.create({
         data: {
           userId: link.userId,
@@ -48,6 +90,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           candidatePhone: d.phone || null,
           remarks: '',
           status: 'submitted',
+          stage: 'new',
           submittedAt: now,
           dataJson: JSON.stringify(data),
         },
@@ -75,6 +118,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       where: { id: p.id },
       data: {
         status: 'submitted',
+        stage: p.stage === 'new' ? 'new' : p.stage,
         submittedAt: now,
         dataJson: JSON.stringify(data),
         candidateName: p.candidateName || fullName,

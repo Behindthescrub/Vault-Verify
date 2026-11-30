@@ -30,6 +30,7 @@ model User {
   calculations Calculation[]
   prospects    Prospect[]
   prospectLinks ProspectLink[]
+  followUps    FollowUp[]
 }
 
 model Session {
@@ -49,8 +50,12 @@ model UserSettings {
   companyName          String?
   companyLogoUrl       String? // data URL or https URL shown in calculator header
   defaultOnboardingPct Float   @default(22)
-  minW2               Float   @default(15)
-  otEnabled           Boolean @default(false)
+  minW2                Float   @default(15)
+  otEnabled            Boolean @default(false)
+  // Bring-your-own-key AI assistant (free tiers: Groq / Google AI).
+  // Server-side only — every API response masks the key.
+  aiProvider           String? // "groq" | "google"
+  aiApiKey             String?
 }
 
 // ─── Platform settings (managed by superadmin) ──────────────────────
@@ -150,52 +155,114 @@ model Calculation {
   createdAt  DateTime @default(now())
 }
 
-// ─── Prospect link (ONE reusable share link per recruiter) ──────────
-// Instead of one link per candidate, the recruiter shares a single
-// link (LinkedIn / WhatsApp / SMS blast). Every candidate who opens it
-// gets the same quick form and lands as a separate Prospect row.
+// ─── Prospect links (share channels) ────────────────────────────────
+// ONE permanent primary link per recruiter from day one (never revocable)
+// plus optional extra links tagged by channel — LinkedIn, WhatsApp,
+// Facebook, SMS, Email, Other — so the recruiter can see which channel
+// brings the most candidates. Every candidate who opens any link gets the
+// same quick form and lands as a separate Prospect row attributed to it.
 model ProspectLink {
   id           String    @id @default(cuid())
   userId       String
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   token        String    @unique @default(cuid())
+  channel      String    @default("primary") // primary | linkedin | whatsapp | facebook | sms | email | other
   label        String?   // internal note, e.g. "LinkedIn blast — Q1 ICU RNs"
   views        Int       @default(0) // public form opens (clicks)
   submissions Int       @default(0) // candidates who actually submitted
   lastViewedAt DateTime?
-  revokedAt    DateTime? // set when the recruiter regenerates the link
+  revokedAt    DateTime? // legacy: old "regenerate" flow. Primary links are never revoked.
+  archivedAt   DateTime? // soft-stop an extra channel link (primary cannot be archived)
   createdAt    DateTime  @default(now())
+
+  @@index([userId, channel])
 }
 
-// ─── Prospects (proactive candidate pipeline — "no cold calling") ──
-// source "link":   a candidate submitted via the recruiter's shared link
-// source "manual": added by the recruiter in "My candidates"
+// ─── Candidates (proactive pipeline → full ATS records) ─────────────
+// source "link":   submitted via one of the recruiter's share links
+// source "manual": added by the recruiter (manually or from an AI parse)
 // Rows created before the shared-link model have source "link" and may
 // still carry their own legacy per-candidate token (kept working).
 model Prospect {
-  id             String    @id @default(cuid())
-  userId         String
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token          String    @unique @default(cuid()) // resume-upload capability after submit
-  linkId         String?   // ProspectLink that created this row (no FK — links may be revoked, not deleted)
-  source         String    @default("link") // link | manual
-  label          String?   // recruiter's internal label, e.g. "Jordan M. — ICU, Atlanta"
-  candidateName  String?
-  candidateEmail String?
-  candidatePhone String?
-  interest       String?   // job title / specialty of interest (recruiter-entered)
-  remarks        String    // recruiter-private internal remarks — never shown to the candidate
-  status         String    @default("created") // created | sent | viewed | submitted | contacted | archived
-  dataJson       String?   // candidate's submitted profile (ProspectData JSON)
-  resumeFilename String?
-  resumeMimeType String?
-  resumeSize     Int?
-  resumeData     Bytes?    // optional resume upload (PDF/DOC/DOCX, ≤4 MB)
-  submittedAt    DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token           String    @unique @default(cuid()) // resume-upload capability after submit
+  linkId          String?   // ProspectLink that created this row (no FK — links may be archived, not deleted)
+  source          String    @default("link") // link | manual
+  label           String?   // recruiter's internal label, e.g. "Jordan M. — ICU, Atlanta"
+  candidateName   String?
+  candidateEmail  String?
+  candidatePhone  String?
+  interest        String?   // job title / specialty of interest (recruiter-entered)
+  remarks         String   // legacy free-text remarks (migrated into the notes timeline); kept for admin/exports
+  status          String    @default("created") // legacy pipeline: created | sent | viewed | submitted | contacted | archived
+  stage           String    @default("new") // ATS stage: new | interested | submitted | interview | offered | rejected | backout | archived
+  lastContactedAt DateTime? // recruiter-marked last contact (drives hot/warm/cold heat)
+  lastViewedAt    DateTime? // recruiter last opened this profile (automatic)
+  nextFollowUpAt  DateTime? // denormalized earliest open follow-up (calendar / bell)
+  dataJson        String?   // candidate's submitted profile (ProspectData JSON)
+  resumeFilename  String?
+  resumeMimeType  String?
+  resumeSize      Int?
+  resumeData      Bytes?    // optional resume upload (PDF/DOC/DOCX, ≤4 MB)
+  submittedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  notes         ProspectNote[]
+  stageHistory  ProspectStageHistory[]
+  followUps     FollowUp[]
 
   @@index([userId, createdAt])
+  @@index([userId, stage])
+}
+
+// ─── Candidate timeline: dated contact log entries + remarks ────────
+// Replaces the old single free-text `remarks` box with a proper timeline
+// (e.g. 2/11/2026 "spoke, wants travel LPN" → 4/11/2026 "follow-up call").
+model ProspectNote {
+  id          String    @id @default(cuid())
+  prospectId  String
+  prospect    Prospect  @relation(fields: [prospectId], references: [id], onDelete: Cascade)
+  kind        String    @default("note") // note | contact | stage | system
+  body        String
+  contactedAt DateTime  @default(now()) // when it happened (contact entries can be backdated)
+  createdAt   DateTime  @default(now())
+
+  @@index([prospectId, contactedAt])
+}
+
+// ─── Stage history: full sequence, e.g. submitted → interview → rejected ──
+model ProspectStageHistory {
+  id         String    @id @default(cuid())
+  prospectId String
+  prospect   Prospect  @relation(fields: [prospectId], references: [id], onDelete: Cascade)
+  fromStage  String?
+  toStage    String
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  @@index([prospectId, createdAt])
+}
+
+// ─── Follow-ups (calendar, reminders, Today TO-DO, bell) ────────────
+// Created manually by the recruiter (or accepted from an AI suggestion).
+// Deterministic nudges (hot-lead expiry) are computed on the fly, not stored.
+model FollowUp {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prospectId String?   // optional — a follow-up can be about a candidate or a generic task
+  prospect   Prospect? @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  title      String
+  notes      String?
+  dueAt      DateTime  // date + time (entered in ET, stored UTC)
+  doneAt     DateTime?
+  source     String    @default("manual") // manual | ai-suggested | system
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, dueAt])
 }
 
 // ─── Email log (Brevo sends & test-mode entries) ─────────────────────
