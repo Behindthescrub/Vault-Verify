@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Recruiter tool — checklists & bill-to-pay calculator",
+  title: "Recruiter tool — checklists, prospects & bill-to-pay calculator",
   description:
-    "Healthcare recruiter toolkit: skills checklists for RN/LPN/CNA/PT/OT/RT candidates and a bill-to-pay staffing margin & stipend split calculator.",
+    "Healthcare recruiter toolkit: skills checklists, a prospect pipeline that replaces cold calling, and a bill-to-pay staffing margin & stipend split calculator.",
 };
 
 export const viewport: Viewport = {

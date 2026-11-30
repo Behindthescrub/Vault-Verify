@@ -27,6 +27,7 @@ model User {
   sessions     Session[]
   checklists   Checklist[]
   calculations Calculation[]
+  prospects    Prospect[]
 }
 
 model Session {
@@ -140,6 +141,34 @@ model Calculation {
   inputJson  String // full set of calculator inputs
   resultJson String // snapshot of computed outputs
   createdAt  DateTime @default(now())
+}
+
+// ─── Prospects (proactive candidate pipeline — "no cold calling") ──
+// Recruiter creates a record, shares the token link, the candidate
+// submits a career-preferences profile with no account. The submitted
+// data lands on this record for the owning recruiter only.
+model Prospect {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token          String    @unique @default(cuid())
+  label          String?   // recruiter's internal label, e.g. "Jordan M. — ICU, Atlanta"
+  candidateName  String?
+  candidateEmail String?
+  candidatePhone String?
+  interest       String?   // job title / specialty of interest (recruiter-entered)
+  remarks        String    // recruiter-private internal remarks — never shown to the candidate
+  status         String    @default("created") // created | sent | viewed | submitted | contacted | archived
+  dataJson       String?   // candidate's submitted profile (ProspectData JSON)
+  resumeFilename String?
+  resumeMimeType String?
+  resumeSize     Int?
+  resumeData     Bytes?    // optional resume upload (PDF/DOC/DOCX, ≤4 MB)
+  submittedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([userId, createdAt])
 }
 
 // ─── Email log (Brevo sends & test-mode entries) ─────────────────────

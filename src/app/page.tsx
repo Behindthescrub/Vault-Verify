@@ -9,6 +9,8 @@ import { ManualEntry } from '@/components/manual-entry'
 import { CalculatorView } from '@/components/calculator-view'
 import { SettingsView } from '@/components/settings-view'
 import { PublicFill } from '@/components/public-fill'
+import { ProspectsView } from '@/components/prospects-view'
+import { ProspectFill } from '@/components/prospect-fill'
 import { api } from '@/lib/client-api'
 import type { AppUser, UserSettings } from '@/lib/types'
 
@@ -31,15 +33,21 @@ export default function Home() {
   const [user, setUser] = useState<AppUser | null>(null)
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS)
   const [publicToken, setPublicToken] = useState<string | null>(null)
+  const [prospectToken, setProspectToken] = useState<string | null>(null)
   const [view, setView] = useState<View>({ kind: 'tab', tab: 'checklists' })
+  // Prefill for the New-checklist wizard opened from a submitted prospect
+  const [checklistPrefill, setChecklistPrefill] = useState<{ name: string; email?: string; specialty?: string } | null>(null)
 
   useEffect(() => {
-    // Public candidate link: /?c=<token> — deferred out of the sync effect body
-    const c = new URLSearchParams(window.location.search).get('c')
+    // Public candidate links: /?c=<checklist token> · /?p=<prospect token>
+    const params = new URLSearchParams(window.location.search)
+    const c = params.get('c')
+    const p = params.get('p')
 
     api<{ user: AppUser | null; settings: UserSettings | null }>('/api/auth/me')
       .then((d) => {
         if (c) setPublicToken(c)
+        if (p) setProspectToken(p)
         if (d.user) {
           setUser(d.user)
           if (d.settings) setSettings({ ...DEFAULT_SETTINGS, ...d.settings })
@@ -83,6 +91,11 @@ export default function Home() {
     return <PublicFill token={publicToken} />
   }
 
+  // Prospect public form — standalone, no chrome
+  if (prospectToken) {
+    return <ProspectFill token={prospectToken} />
+  }
+
   if (!user) {
     return <AuthView onAuthed={onAuthed} />
   }
@@ -92,8 +105,19 @@ export default function Home() {
     if (view.tab === 'checklists') {
       content = (
         <ChecklistsView
+          prefill={checklistPrefill}
+          onPrefillConsumed={() => setChecklistPrefill(null)}
           onOpenDetail={(id) => setView({ kind: 'checklist-detail', id })}
           onManualEntry={(id) => setView({ kind: 'manual-entry', id })}
+        />
+      )
+    } else if (view.tab === 'prospects') {
+      content = (
+        <ProspectsView
+          onSendChecklist={(candidate) => {
+            setChecklistPrefill(candidate)
+            setView({ kind: 'tab', tab: 'checklists' })
+          }}
         />
       )
     } else if (view.tab === 'calculator') {

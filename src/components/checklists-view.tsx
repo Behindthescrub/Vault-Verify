@@ -24,9 +24,11 @@ type Grouped = Record<string, Record<string, TemplateRow[]>>
 type Props = {
   onOpenDetail: (id: string) => void
   onManualEntry: (id: string) => void
+  prefill?: { name: string; email?: string; specialty?: string } | null
+  onPrefillConsumed?: () => void
 }
 
-export function ChecklistsView({ onOpenDetail, onManualEntry }: Props) {
+export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefillConsumed }: Props) {
   const [items, setItems] = useState<ChecklistSummary[]>([])
   const [templates, setTemplates] = useState<TemplateRow[]>([])
   const [grouped, setGrouped] = useState<Grouped>({})
@@ -66,6 +68,21 @@ export function ChecklistsView({ onOpenDetail, onManualEntry }: Props) {
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
   const [loadingSkills, setLoadingSkills] = useState(false)
+
+  // Opened from a submitted prospect: jump straight into the wizard with
+  // the candidate's name/email (and pre-search their specialty) filled in.
+  useEffect(() => {
+    if (!prefill) return
+    setNewOpen(true)
+    setStep('pick')
+    setTitle(`${prefill.name} — skills checklist`)
+    setCandidateName(prefill.name)
+    setCandidateEmail(prefill.email ?? '')
+    setPickerSearch(prefill.specialty ?? '')
+    setCreateError('')
+    onPrefillConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill])
 
   // ─── Invite dialog state ─────────────────────────────────────────
   const [inviteFor, setInviteFor] = useState<ChecklistSummary | null>(null)
