@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { getCurrentUser, isSuperadmin, hashPassword, verifyPassword } from '@/lib/auth'
+import { getCurrentUser, isSuperadmin, hashPassword, verifyPassword, resetIdleTimeoutCache } from '@/lib/auth'
 import { writePlatformBackup } from '@/lib/platform-backup'
 
 async function requireSuperadmin() {
@@ -29,6 +29,7 @@ export async function GET() {
       emailTestMode: s?.emailTestMode ?? true,
       gsaApiKeyMasked: maskKey(s?.gsaApiKey),
       gsaApiKeySet: !!s?.gsaApiKey,
+      idleTimeoutHours: s?.idleTimeoutHours ?? 2,
     },
     adminEmail: admin.email,
   })
@@ -40,6 +41,7 @@ const schema = z.object({
   brevoSenderName: z.string().trim().max(120).optional(),
   emailTestMode: z.boolean().optional(),
   gsaApiKey: z.string().trim().max(200).optional(), // '' clears
+  idleTimeoutHours: z.number().int().min(0).max(24).optional(), // 0 = kill switch off
   newAdminEmail: z.string().email().optional(),
   newAdminPassword: z.string().min(8).optional(),
   currentPassword: z.string().optional(),
@@ -67,6 +69,7 @@ export async function PUT(req: NextRequest) {
     }
     if (Object.keys(data).length > 0) {
       await db.platformSetting.update({ where: { id: 'main' }, data })
+      if ('idleTimeoutHours' in data) resetIdleTimeoutCache() // apply immediately
     }
 
     // Credential changes require the current password
@@ -95,6 +98,7 @@ export async function PUT(req: NextRequest) {
       brevoSenderName: s?.brevoSenderName ?? 'VaultVerify',
       emailTestMode: s?.emailTestMode ?? true,
       gsaApiKey: s?.gsaApiKey ?? null,
+      idleTimeoutHours: s?.idleTimeoutHours ?? 2,
     })
     return NextResponse.json({
       ok: true,
@@ -106,6 +110,7 @@ export async function PUT(req: NextRequest) {
         emailTestMode: s?.emailTestMode ?? true,
         gsaApiKeyMasked: maskKey(s?.gsaApiKey),
         gsaApiKeySet: !!s?.gsaApiKey,
+        idleTimeoutHours: s?.idleTimeoutHours ?? 2,
       },
     })
   } catch {

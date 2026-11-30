@@ -21,6 +21,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       templateLabel: c.templateLabel,
       candidateName: c.candidateName,
       candidateEmail: c.candidateEmail,
+      candidatePhone: c.candidatePhone,
       alreadySubmitted: !!c.response,
       items: JSON.parse(c.itemsJson) as SnapshotCategory[],
       scale: SCALE_LEGEND,

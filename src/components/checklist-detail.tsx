@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/client-api'
 import type { ChecklistDetail } from '@/lib/types'
 import { ChecklistDocument } from '@/components/checklist-document'
-import { ArrowLeft, ClipboardCheck, Copy, Download, Link2, Loader2, Mail, UserPen } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, Copy, Download, Link2, Loader2, Mail, Phone, UserPen } from 'lucide-react'
 
 type Props = {
   id: string
@@ -101,6 +101,12 @@ export function ChecklistDetail({ id, onBack, onManualEntry }: Props) {
             <a href={`mailto:${data.candidateEmail}`} className="h-9 inline-flex items-center gap-1.5 text-[13px] font-bold px-4 rounded-xl bg-[#f1f4f9] text-[#475569] hover:bg-[#e5e9f0] transition-colors"
               style={{ textDecoration: 'none' }}>
               <Mail className="w-4 h-4" /> Email candidate
+            </a>
+          )}
+          {data.candidatePhone && (
+            <a href={`tel:${data.candidatePhone}`} className="h-9 inline-flex items-center gap-1.5 text-[13px] font-bold px-4 rounded-xl bg-[#f1f4f9] text-[#475569] hover:bg-[#e5e9f0] transition-colors"
+              style={{ textDecoration: 'none' }}>
+              <Phone className="w-4 h-4" /> {data.candidatePhone}
             </a>
           )}
           {data.ratings && (

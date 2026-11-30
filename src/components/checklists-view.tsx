@@ -60,6 +60,7 @@ export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefill
   const [title, setTitle] = useState('')
   const [candidateName, setCandidateName] = useState('')
   const [candidateEmail, setCandidateEmail] = useState('')
+  const [candidatePhone, setCandidatePhone] = useState('')
   const [selProfession, setSelProfession] = useState('')
   const [selJobTitle, setSelJobTitle] = useState('')
   const [selTemplate, setSelTemplate] = useState<TemplateRow | null>(null)
@@ -117,6 +118,7 @@ export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefill
     setTitle('')
     setCandidateName('')
     setCandidateEmail('')
+    setCandidatePhone('')
     setSelProfession(professions[0] ?? '')
     setSelJobTitle('')
     setSelTemplate(null)
@@ -190,6 +192,7 @@ export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefill
           templateId: selTemplate.id,
           candidateName: candidateName.trim() || undefined,
           candidateEmail: candidateEmail.trim() || undefined,
+          candidatePhone: candidatePhone.trim() || undefined,
           items: finalItems,
         }),
       })
@@ -310,6 +313,7 @@ export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefill
                     <span>· {c.skillCount} skills</span>
                     {c.candidateName && <span>· {c.candidateName}</span>}
                     {c.candidateEmail && <span className="hidden sm:inline">· {c.candidateEmail}</span>}
+                    {c.candidatePhone && <span className="hidden md:inline">· {c.candidatePhone}</span>}
                     <span>· {new Date(c.createdAt).toLocaleDateString()}</span>
                   </div>
                 </div>
@@ -430,14 +434,18 @@ export function ChecklistsView({ onOpenDetail, onManualEntry, prefill, onPrefill
                   <span className="text-[11px] font-bold uppercase tracking-[0.8px] text-[#334155]">Candidate (optional)</span>
                   <span className="text-[11px] text-[#94a3b8]">Pre-fills the invite email and checklist document — you can also add it later.</span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate name</Label>
-                    <Input value={candidateName} onChange={(e) => setCandidateName(e.target.value)} placeholder="Jane Doe" className="h-10 mt-1.5 bg-white" maxLength={120} />
+                    <Label htmlFor="wz-name" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate name</Label>
+                    <Input id="wz-name" value={candidateName} onChange={(e) => setCandidateName(e.target.value)} placeholder="Jane Doe" className="h-10 mt-1.5 bg-white" maxLength={120} />
                   </div>
                   <div>
-                    <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate email</Label>
-                    <Input type="email" value={candidateEmail} onChange={(e) => setCandidateEmail(e.target.value)} placeholder="jane@email.com" className="h-10 mt-1.5 bg-white" maxLength={160} />
+                    <Label htmlFor="wz-email" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate email</Label>
+                    <Input id="wz-email" type="email" value={candidateEmail} onChange={(e) => setCandidateEmail(e.target.value)} placeholder="jane@email.com" className="h-10 mt-1.5 bg-white" maxLength={160} />
+                  </div>
+                  <div>
+                    <Label htmlFor="wz-phone" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Candidate phone</Label>
+                    <Input id="wz-phone" value={candidatePhone} onChange={(e) => setCandidatePhone(e.target.value)} placeholder="(555) 555-5555" className="h-10 mt-1.5 bg-white" maxLength={40} />
                   </div>
                 </div>
               </div>

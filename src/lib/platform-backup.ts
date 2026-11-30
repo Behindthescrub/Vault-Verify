@@ -19,6 +19,7 @@ export type PlatformBackup = {
   brevoSenderName?: string
   emailTestMode?: boolean
   gsaApiKey?: string | null
+  idleTimeoutHours?: number
 }
 
 export function readPlatformBackup(): PlatformBackup | null {

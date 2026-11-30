@@ -22,6 +22,7 @@ export type ChecklistSummary = {
   templateLabel: string
   candidateName: string | null
   candidateEmail: string | null
+  candidatePhone: string | null
   status: 'draft' | 'sent' | 'submitted'
   submittedVia: string | null
   avgRating: number | null
@@ -37,6 +38,7 @@ export type ChecklistDetail = {
   templateLabel: string
   candidateName: string | null
   candidateEmail: string | null
+  candidatePhone: string | null
   status: 'draft' | 'sent' | 'submitted'
   submittedVia: string | null
   token: string
@@ -69,6 +71,7 @@ export type PlatformSettingsView = {
   emailTestMode: boolean
   gsaApiKeyMasked: string
   gsaApiKeySet: boolean
+  idleTimeoutHours: number
 }
 
 export type EmailTemplateView = {
@@ -124,6 +127,7 @@ export type AdminChecklistRow = {
   templateLabel: string
   candidateName: string | null
   candidateEmail: string | null
+  candidatePhone: string | null
   status: 'draft' | 'sent' | 'submitted'
   submittedVia: string | null
   avgRating: number | null
@@ -157,5 +161,46 @@ export type AdminUserRow = {
   createdAt: string
   checklistCount: number
   calculationCount: number
+  prospectCount: number
   activeSessions: number
+  online: boolean
+  lastSeenAt: string | null
+  lastSessionActivityAt: string | null
+}
+
+// Master candidate data (superadmin "farming" view) — every farmed
+// candidate across all recruiters, with the source of entry tagged.
+export type AdminCandidateRow = {
+  id: string
+  kind: 'checklist' | 'prospect'
+  source: string // checklist | checklist_manual | prospect_link | prospect_manual
+  sourceLabel: string
+  name: string
+  email: string | null
+  phone: string | null
+  jobTitle: string | null
+  specialty: string | null
+  experienceYears: number | null
+  pay: string
+  locations: string
+  availability: string
+  hasResume: boolean
+  status: string
+  statusLabel: string
+  avgRating: number | null
+  notes: string
+  recruiterEmail: string
+  recruiterCompany: string | null
+  createdAt: string
+  activityAt: string | null
+}
+
+export type AdminCandidatesStats = {
+  total: number
+  checklists: number
+  checklistsCompleted: number
+  prospects: number
+  prospectLinks: number
+  manualAdds: number
+  thisWeek: number
 }

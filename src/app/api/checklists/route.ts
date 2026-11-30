@@ -19,6 +19,7 @@ export async function GET() {
     templateLabel: c.templateLabel,
     candidateName: c.candidateName,
     candidateEmail: c.candidateEmail,
+    candidatePhone: c.candidatePhone,
     status: c.status,
     submittedVia: c.submittedVia,
     avgRating: c.response?.avgRating ?? null,
@@ -38,6 +39,7 @@ const createSchema = z.object({
   templateId: z.string().min(1).max(40),
   candidateName: z.string().trim().max(120).optional(),
   candidateEmail: z.string().email().optional(),
+  candidatePhone: z.string().trim().max(40).optional(),
   items: z
     .array(
       z.object({
@@ -66,7 +68,7 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
     }
-    const { title, templateId, candidateName, candidateEmail, items } = parsed.data
+    const { title, templateId, candidateName, candidateEmail, candidatePhone, items } = parsed.data
 
     const snapshot = await buildTemplateSnapshot(templateId)
     if (!snapshot) return NextResponse.json({ error: 'Unknown template' }, { status: 400 })
@@ -82,6 +84,7 @@ export async function POST(req: NextRequest) {
         templateLabel: templateLabel(snapshot.template.profession, snapshot.template.jobTitle, snapshot.template.specialty),
         candidateName: candidateName || null,
         candidateEmail: candidateEmail || null,
+        candidatePhone: candidatePhone || null,
         itemsJson: JSON.stringify(itemsJson),
       },
     })

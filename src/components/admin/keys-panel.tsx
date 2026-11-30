@@ -1,13 +1,22 @@
 'use client'
 
-// Admin console → Keys & access: shared GSA Per Diem API key + administrator credentials.
+// Admin console → Keys & access: shared GSA Per Diem API key, administrator
+// credentials and the session kill switch (idle auto-logout).
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/client-api'
 import type { PlatformSettingsView } from '@/lib/types'
-import { KeyRound, Loader2, Save, ShieldCheck } from 'lucide-react'
+import { KeyRound, Loader2, Save, ShieldCheck, Timer } from 'lucide-react'
+
+const IDLE_OPTIONS: { value: number; label: string }[] = [
+  { value: 1, label: '1 hour' },
+  { value: 2, label: '2 hours' },
+  { value: 4, label: '4 hours' },
+  { value: 8, label: '8 hours' },
+  { value: 0, label: 'Off' },
+]
 
 export function KeysPanel({ onCredentialsChanged }: { onCredentialsChanged: () => void }) {
   const [settings, setSettings] = useState<PlatformSettingsView | null>(null)
@@ -18,6 +27,9 @@ export function KeysPanel({ onCredentialsChanged }: { onCredentialsChanged: () =
   const [saveError, setSaveError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  // session kill switch
+  const [idleHours, setIdleHours] = useState(2)
+
   // credentials
   const [currentPass, setCurrentPass] = useState('')
   const [newEmail, setNewEmail] = useState('')
@@ -27,6 +39,7 @@ export function KeysPanel({ onCredentialsChanged }: { onCredentialsChanged: () =
     try {
       const s = await api<{ settings: PlatformSettingsView }>('/api/admin/settings')
       setSettings(s.settings)
+      setIdleHours(s.settings.idleTimeoutHours ?? 2)
     } catch { /* handled by empty renders */ } finally {
       setLoading(false)
     }
@@ -74,6 +87,28 @@ export function KeysPanel({ onCredentialsChanged }: { onCredentialsChanged: () =
     }
   }
 
+  async function saveIdle() {
+    setBusy(true); setSaveMsg(''); setSaveError('')
+    try {
+      const data = await api<{ settings: PlatformSettingsView }>('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ idleTimeoutHours: idleHours }),
+      })
+      setSettings(data.settings)
+      setIdleHours(data.settings.idleTimeoutHours ?? 2)
+      setSaveMsg(
+        idleHours === 0
+          ? 'Kill switch off — sessions stay active until they expire.'
+          : `Kill switch armed — recruiters are logged out after ${idleHours} hour${idleHours === 1 ? '' : 's'} of inactivity.`,
+      )
+      setTimeout(() => setSaveMsg(''), 3500)
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : 'Save failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (loading) {
     return <div className="py-16 flex justify-center text-[#94a3b8]"><Loader2 className="w-6 h-6 animate-spin" /></div>
   }
@@ -108,6 +143,38 @@ export function KeysPanel({ onCredentialsChanged }: { onCredentialsChanged: () =
             style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save GSA key
           </Button>
+        </div>
+      </div>
+
+      {/* Session kill switch */}
+      <div className="rounded-3xl border border-[#eef1f6] bg-white shadow-[0_12px_40px_rgba(15,23,42,0.08)] px-6 sm:px-7 py-5">
+        <h2 className="text-[13px] font-extrabold uppercase tracking-[0.6px] text-[#334155] mb-1 flex items-center gap-2">
+          <Timer className="w-4 h-4 text-[#1F7A44]" /> Session kill switch — idle auto-logout
+        </h2>
+        <p className="text-[12px] text-[#94a3b8] mb-3.5">
+          Recruiters (and admins) are logged out automatically after this much inactivity — an idle browser tab
+          left open stops counting as signed in. Takes effect immediately; anyone active right now stays logged in.
+        </p>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="inline-flex rounded-xl border border-[#e2e8f0] bg-white p-1 gap-0.5">
+            {IDLE_OPTIONS.map((o) => (
+              <button key={o.value} type="button" onClick={() => setIdleHours(o.value)}
+                className={`h-9 px-3.5 rounded-lg text-[12px] font-bold cursor-pointer transition-colors ${
+                  idleHours === o.value ? 'bg-[#1F7A44] text-white' : 'text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#334155]'
+                }`}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <Button onClick={saveIdle} disabled={busy} className="font-bold gap-2 h-10"
+            style={{ background: 'linear-gradient(180deg,#2E9E5B,#1E6B3C)' }}>
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save
+          </Button>
+          {settings?.idleTimeoutHours != null && (
+            <span className="text-[11.5px] text-[#94a3b8]">
+              Current: <strong className="text-[#334155]">{settings.idleTimeoutHours === 0 ? 'off' : `${settings.idleTimeoutHours} hour${settings.idleTimeoutHours === 1 ? '' : 's'}`}</strong>
+            </span>
+          )}
         </div>
       </div>
 

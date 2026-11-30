@@ -34,6 +34,7 @@ export async function GET(req: NextRequest) {
         templateLabel: c.templateLabel,
         candidateName: c.candidateName,
         candidateEmail: c.candidateEmail,
+        candidatePhone: c.candidatePhone,
         status: c.status,
         submittedVia: c.submittedVia,
         avgRating: c.response?.avgRating ?? null,

@@ -20,6 +20,7 @@ model User {
   name         String?
   company      String?
   role         String   @default("user") // "user" | "superadmin"
+  lastSeenAt   DateTime? // last authenticated API activity (online indicator)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -32,12 +33,13 @@ model User {
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  token     String   @unique
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  token          String   @unique
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
+  lastActivityAt DateTime @default(now()) // idle-kill switch clock: touched on activity
+  createdAt      DateTime @default(now())
 }
 
 // ─── Per-user calculator settings ────────────────────────────────────
@@ -61,6 +63,9 @@ model PlatformSetting {
   emailTestMode    Boolean @default(true) // true = log only, no real sends
   // Shared GSA Per Diem API key — superadmin-only, recruiters cannot override
   gsaApiKey        String?
+  // Session kill switch: recruiters are logged out after N hours of
+  // inactivity (0 = off). Enforced in getCurrentUser on every request.
+  idleTimeoutHours Int     @default(2)
   updatedAt        DateTime @updatedAt
 }
 
@@ -107,6 +112,7 @@ model Checklist {
   templateLabel   String    @default("Skills Checklist") // "Profession | Job Title | Specialty" snapshot
   candidateName   String?
   candidateEmail  String?
+  candidatePhone  String? // optional contact number farmed into master data
   status          String    @default("draft") // draft | sent | submitted
   submittedVia   String? // "link" | "manual" — set on completion
   token           String    @unique @default(cuid())

@@ -5,18 +5,20 @@
 import { useState } from 'react'
 import { OverviewPanel } from '@/components/admin/overview-panel'
 import { ChecklistsPanel } from '@/components/admin/checklists-panel'
+import { CandidatesPanel } from '@/components/admin/candidates-panel'
 import { UsersPanel } from '@/components/admin/users-panel'
 import { EmailPanel } from '@/components/admin/email-panel'
 import { KeysPanel } from '@/components/admin/keys-panel'
 import { SkillsPanel } from '@/components/admin/skills-panel'
 import { ShieldCheck } from 'lucide-react'
 
-type AdminTab = 'overview' | 'skills' | 'data' | 'users' | 'email' | 'keys'
+type AdminTab = 'overview' | 'skills' | 'data' | 'candidates' | 'users' | 'email' | 'keys'
 
 const TABS: { key: AdminTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'skills', label: 'Skills data' },
   { key: 'data', label: 'Checklist data' },
+  { key: 'candidates', label: 'Candidates' },
   { key: 'users', label: 'Users & auth' },
   { key: 'email', label: 'Email' },
   { key: 'keys', label: 'Keys & access' },
@@ -35,7 +37,7 @@ export function AdminView() {
           <ShieldCheck className="w-6 h-6 text-[#1F7A44]" /> Admin console
         </h1>
         <p className="text-[13px] text-[#64748b] mt-1">
-          Platform-wide data &amp; configuration — skills library, every checklist, account, session and calculator run on the platform.
+          Platform-wide data &amp; configuration — skills library, every checklist, every farmed candidate, account, session and calculator run on the platform.
         </p>
       </div>
 
@@ -57,6 +59,7 @@ export function AdminView() {
       {tab === 'overview' && <OverviewPanel version={version} />}
       {tab === 'skills' && <SkillsPanel />}
       {tab === 'data' && <ChecklistsPanel version={version} />}
+      {tab === 'candidates' && <CandidatesPanel />}
       {tab === 'users' && <UsersPanel version={version} />}
       {tab === 'email' && <EmailPanel />}
       {tab === 'keys' && <KeysPanel onCredentialsChanged={bump} />}

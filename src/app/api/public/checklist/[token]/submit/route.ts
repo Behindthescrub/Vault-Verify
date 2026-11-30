@@ -28,6 +28,7 @@ const schema = z.object({
   additional: additionalSchema.optional(),
   candidateName: z.string().trim().min(1).max(120),
   candidateEmail: z.string().email().optional(),
+  candidatePhone: z.string().trim().max(40).optional(),
   signedName: z.string().trim().min(2).max(120), // typed digital signature
   printedName: z.string().trim().min(2).max(120).optional(), // printed (legal) name
 })
@@ -114,6 +115,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         submittedVia: 'link',
         candidateName: parsed.data.candidateName || c.candidateName,
         candidateEmail: parsed.data.candidateEmail || c.candidateEmail,
+        candidatePhone: parsed.data.candidatePhone || c.candidatePhone,
       },
     })
 

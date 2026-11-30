@@ -138,6 +138,7 @@ export type SerializedChecklistDetail = {
   templateLabel: string
   candidateName: string | null
   candidateEmail: string | null
+  candidatePhone: string | null
   status: string
   submittedVia: string | null
   token: string
@@ -178,6 +179,7 @@ export function serializeChecklistDetail(
     templateLabel: c.templateLabel,
     candidateName: c.candidateName,
     candidateEmail: c.candidateEmail,
+    candidatePhone: c.candidatePhone,
     status: c.status,
     submittedVia: c.submittedVia,
     token: c.token,

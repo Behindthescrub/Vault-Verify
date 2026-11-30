@@ -73,6 +73,7 @@ export function PublicFill({ token }: { token: string }) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
   const [experienceYears, setExperienceYears] = useState('')
   const [confirmRatings, setConfirmRatings] = useState(false)
   const [confirmTerms, setConfirmTerms] = useState(false)
@@ -85,6 +86,7 @@ export function PublicFill({ token }: { token: string }) {
         setData(d.checklist)
         setName(d.checklist.candidateName ?? '')
         setEmail(d.checklist.candidateEmail ?? '')
+        setPhone(d.checklist.candidatePhone ?? '')
         setSignedName(d.checklist.candidateName ?? '')
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load'))
@@ -129,6 +131,7 @@ export function PublicFill({ token }: { token: string }) {
           additional: { experienceYears: Number.isFinite(years) ? years : null, answers },
           candidateName: name.trim(),
           candidateEmail: email.trim() || undefined,
+          candidatePhone: phone.trim() || undefined,
           signedName: signedName.trim(),
           printedName: printedName.trim() || signedName.trim(),
         }),
@@ -241,18 +244,22 @@ export function PublicFill({ token }: { token: string }) {
         <div className="h-2 rounded-full bg-[#e2e7f0] overflow-hidden">
           <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, background: 'linear-gradient(90deg,#7BC894,#1F7A44)' }} />
         </div>
-        <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           <div>
-            <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Your name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" className="h-11 mt-1.5" maxLength={120} />
+            <Label htmlFor="pf-name" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Your name</Label>
+            <Input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" className="h-11 mt-1.5" maxLength={120} />
           </div>
           <div>
-            <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Your email</Label>
-            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className="h-11 mt-1.5" maxLength={200} />
+            <Label htmlFor="pf-email" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Your email</Label>
+            <Input id="pf-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com" className="h-11 mt-1.5" maxLength={200} />
           </div>
           <div>
-            <Label className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Experience (years)</Label>
-            <Input type="number" min={0} max={60} step={0.5} value={experienceYears}
+            <Label htmlFor="pf-phone" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Phone (optional)</Label>
+            <Input id="pf-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(555) 555-5555" className="h-11 mt-1.5" maxLength={40} />
+          </div>
+          <div>
+            <Label htmlFor="pf-exp" className="text-[10.5px] uppercase tracking-wider font-bold text-[#334155]">Experience (years)</Label>
+            <Input id="pf-exp" type="number" min={0} max={60} step={0.5} value={experienceYears}
               onChange={(e) => setExperienceYears(e.target.value)} placeholder="e.g. 3" className="h-11 mt-1.5" />
           </div>
         </div>

@@ -19,6 +19,7 @@ export async function getPlatformSettings() {
             brevoSenderName: backup.brevoSenderName ?? undefined,
             emailTestMode: backup.emailTestMode ?? undefined,
             gsaApiKey: backup.gsaApiKey ?? undefined,
+            idleTimeoutHours: backup.idleTimeoutHours ?? undefined,
           }
         : { id: 'main' },
     })

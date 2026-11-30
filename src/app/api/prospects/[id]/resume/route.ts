@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { getCurrentUser } from '@/lib/auth'
+import { getCurrentUser, isSuperadmin } from '@/lib/auth'
 
 type Params = { params: Promise<{ id: string }> }
 
 // GET /api/prospects/[id]/resume — download the optional resume the
-// candidate attached (owner only). Served from Postgres bytes.
+// candidate attached. The owning recruiter or the superadmin (master
+// candidate data view). Served from Postgres bytes.
 export async function GET(_req: NextRequest, { params }: Params) {
   const user = await getCurrentUser()
   if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
   const { id } = await params
   const p = await db.prospect.findFirst({
-    where: { id, userId: user.id },
+    where: isSuperadmin(user) ? { id } : { id, userId: user.id },
     select: { resumeFilename: true, resumeMimeType: true, resumeData: true },
   })
   if (!p?.resumeData || !p.resumeFilename) {
