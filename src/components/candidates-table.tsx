@@ -13,6 +13,7 @@ import type { ProspectListRow } from '@/lib/types'
 import { STAGES, STAGE_LABELS, STAGE_BADGE, heatFromLastContact, type Heat, type Stage } from '@/lib/pipeline'
 import { relDaysEt, fmtEtDate } from '@/lib/est-time'
 import { matchesQuery, type CandidateQuery } from '@/lib/query-parse'
+import { specialtySummary } from '@/lib/prospect'
 import { AiAssistBox } from '@/components/ai-assist-box'
 import { ChannelBadge, HeatBadge } from '@/components/candidate-detail'
 import {
@@ -64,12 +65,12 @@ export function CandidatesTable({ items, loading, error, aiConfigured, aiProvide
       return matchesQuery(aiQuery, {
         interest: p.interest,
         jobTitles: d?.jobTitles ?? null,
-        specialty: d?.specialty ?? null,
+        specialty: specialtySummary(d) || null,
         notes: d?.notes ?? null,
-        locationsText: (d?.locations ?? []).map((l) => `${l.city}, ${l.state}`).join(' · ') + ' ' + (d?.jobTitles ?? '') + ' ' + (d?.specialty ?? ''),
+        locationsText: (d?.locations ?? []).map((l) => `${l.city}, ${l.state}`).join(' · ') + ' ' + (d?.jobTitles ?? '') + ' ' + specialtySummary(d),
         minPay: d?.minPay ?? null,
         payType: d?.payType ?? null,
-        travelPreference: d?.travelPreference ?? null,
+        travelPreference: d?.openToTravelAnywhere ? 'travel' : d?.travelPreference ?? null,
         shifts: d?.shifts ?? null,
       })
     })
@@ -93,7 +94,7 @@ export function CandidatesTable({ items, loading, error, aiConfigured, aiProvide
         if (q) {
           const hay = [
             p.candidateName, p.label, p.interest, p.remarks,
-            p.data?.specialty, p.data?.jobTitles, p.data?.notes,
+            specialtySummary(p.data), p.data?.jobTitles, p.data?.notes,
             ...(p.data?.locations ?? []).map((l) => `${l.city} ${l.state}`),
           ].filter(Boolean).join(' ').toLowerCase()
           if (!hay.includes(q)) return false
@@ -262,7 +263,7 @@ export function CandidatesTable({ items, loading, error, aiConfigured, aiProvide
                       <td className="px-3 py-3"><HeatBadge heat={heatFromLastContact(p.lastContactedAt)} /></td>
                       <td className="px-3 py-3 hidden lg:table-cell">
                         <div className="text-[12px] text-[#334155] font-semibold truncate max-w-[200px]">
-                          {d?.specialty || d?.jobTitles || '—'}
+                          {specialtySummary(d) || d?.jobTitles || '—'}
                         </div>
                         {loc && <div className="text-[11.5px] text-[#94a3b8] truncate max-w-[200px]">{loc}</div>}
                       </td>

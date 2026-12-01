@@ -34,18 +34,21 @@ export const prospectDataSchema = z.object({
   bestTimeToConnect: z.string().trim().max(120).optional(),
   timeZone: z.string().trim().max(60).optional(),
   jobTitles: z.string().trim().max(200).optional(),
-  specialty: z.string().trim().max(160).optional(),
+  specialty: z.string().trim().max(160).optional(), // legacy single specialty
+  specialties: z.array(z.string().trim().min(1).max(60)).max(8).optional(),
   experienceYears: z.number().min(0).max(60).optional(),
   settingsWorkedIn: z.array(z.string().trim().max(60)).max(12).optional(),
   employmentTypes: z.array(z.string().trim().max(40)).max(8).optional(),
   workBasis: z.enum(['full_time', 'part_time', 'prn', 'any']).optional(),
   shifts: z.array(z.string().trim().max(40)).max(6).optional(),
   payType: z.enum(['hourly', 'weekly', 'monthly', 'annual', 'per_shift', 'per_visit']).optional(),
+  payMode: z.enum(['range', 'starting_at', 'up_to', 'exact']).optional(),
   minPay: z.number().min(0).max(10000000).optional(),
   desiredPay: z.number().min(0).max(10000000).optional(),
   payFrequency: z.enum(['weekly', 'biweekly', 'twice_monthly', 'monthly', 'flexible']).optional(),
   payNegotiable: z.boolean().optional(),
   travelPreference: z.enum(['local', 'travel', 'relocate']).optional(),
+  openToTravelAnywhere: z.boolean().optional(),
   locations: z
     .array(
       z.object({
@@ -57,6 +60,8 @@ export const prospectDataSchema = z.object({
     .max(10)
     .optional(),
   availability: availabilitySchema.optional(),
+  bestContactMethod: z.enum(['text', 'call', 'email', 'other']).optional(),
+  bestContactOther: z.string().trim().max(80).optional(),
   startDate: z.string().trim().max(20).optional(),
   notes: z.string().trim().max(3000).optional(),
   consent: z.literal(true).optional(),

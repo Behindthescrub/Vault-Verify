@@ -2,7 +2,7 @@
 // view): every farmed candidate across ALL recruiter accounts with the
 // source of entry tagged. Shared by /api/admin/candidates and its CSV export.
 import { db } from '@/lib/db'
-import { paySummary, locationsSummary, availabilitySummary, type ProspectData } from '@/lib/prospect'
+import { paySummary, locationsSummary, availabilitySummary, specialtySummary, type ProspectData } from '@/lib/prospect'
 import { STAGE_LABELS, type Stage } from '@/lib/pipeline'
 
 export type AdminCandidateKind = 'checklist' | 'prospect'
@@ -127,7 +127,7 @@ export async function buildCandidateRows(): Promise<AdminCandidateRow[]> {
       email: p.candidateEmail ?? d?.email ?? null,
       phone: p.candidatePhone ?? d?.phone ?? null,
       jobTitle: d?.jobTitles ?? null,
-      specialty: d?.specialty ?? null,
+      specialty: specialtySummary(d) || null,
       experienceYears: d?.experienceYears ?? null,
       pay: paySummary(d),
       locations: locationsSummary(d),

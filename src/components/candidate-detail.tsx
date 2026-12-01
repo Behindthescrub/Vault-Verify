@@ -17,8 +17,8 @@ import { STAGES, STAGE_LABELS, STAGE_BADGE, QUICK_NEXT, heatFromLastContact, HEA
 import { fmtEtDate, fmtEtDateTime, relDaysEt } from '@/lib/est-time'
 import { parseFollowUpWhen } from '@/lib/followup-date-parse'
 import {
-  PAY_TYPE_LABELS, PAY_FREQUENCY_LABELS, WORK_BASIS_LABELS, TRAVEL_LABELS,
-  DAY_LABELS, paySummary, locationsSummary, availabilitySummary,
+  PAY_FREQUENCY_LABELS, WORK_BASIS_LABELS, TRAVEL_LABELS,
+  DAY_LABELS, paySummary, locationsSummary, availabilitySummary, specialtySummary, bestContactSummary,
   type ProspectData, type Availability,
 } from '@/lib/prospect'
 import {
@@ -256,7 +256,7 @@ export function CandidateDetail({ candidateId, onClose, onChanged, onSendCheckli
                       onSendChecklist({
                         name: candidateDisplayName(detail),
                         email: detail.candidateEmail ?? detail.data?.email ?? undefined,
-                        specialty: detail.data?.specialty ?? undefined,
+                        specialty: specialtySummary(detail.data) || undefined,
                       })
                       onClose()
                     }}>
@@ -417,7 +417,7 @@ function ProspectDetailBody({ data: d }: { data: ProspectData }) {
 
   const opportunityRows = [
     kv('Job titles', d.jobTitles),
-    kv('Specialty', d.specialty),
+    kv('Specialties', specialtySummary(d) || null),
     kv('Employment', d.employmentTypes?.length ? d.employmentTypes.join(', ') : null),
     kv('Work basis', d.workBasis && d.workBasis !== 'any' ? WORK_BASIS_LABELS[d.workBasis] : null),
     kv('Shifts', d.shifts?.length ? d.shifts.join(', ') : null),
@@ -426,13 +426,13 @@ function ProspectDetailBody({ data: d }: { data: ProspectData }) {
   ].filter(Boolean)
 
   const payRows = [
-    kv('Range', paySummary(d)),
-    kv('Pay type', d.payType ? PAY_TYPE_LABELS[d.payType] : null),
+    kv('Expectation', paySummary(d)),
     kv('Frequency', d.payFrequency ? PAY_FREQUENCY_LABELS[d.payFrequency] : null),
     kv('Flexible on pay', d.payNegotiable ? 'Yes' : null),
   ].filter(Boolean)
 
   const locationRows = [
+    kv('Open to travel anywhere', d.openToTravelAnywhere ? 'Yes — if the pay is better' : null),
     kv('Preference', d.travelPreference ? TRAVEL_LABELS[d.travelPreference] : null),
     kv('Willing to work', locationsSummary(d)),
     kv('Can start', d.startDate ? fmtEtDate(new Date(d.startDate + 'T12:00:00')) : null),
@@ -451,8 +451,10 @@ function ProspectDetailBody({ data: d }: { data: ProspectData }) {
             {contactRows.map((c, i) => (
               <span key={i} className="inline-flex items-center gap-1.5 text-[12.5px] text-[#334155] font-medium">{c!.icon}{c!.text}</span>
             ))}
-            {(d.bestTimeToConnect || d.timeZone) && (
+            {(d.bestContactMethod || d.bestTimeToConnect || d.timeZone) && (
               <span className="text-[12.5px] text-[#64748b] font-medium">
+                {d.bestContactMethod ? `Prefers ${bestContactSummary(d)}` : ''}
+                {d.bestContactMethod && (d.bestTimeToConnect || d.timeZone) ? ' · ' : ''}
                 {d.bestTimeToConnect ? `Best time: ${d.bestTimeToConnect}` : ''}{d.bestTimeToConnect && d.timeZone ? ' · ' : ''}{d.timeZone ?? ''}
               </span>
             )}

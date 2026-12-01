@@ -38,19 +38,24 @@ export type ProspectData = {
   bestTimeToConnect?: string
   timeZone?: string
   jobTitles?: string
-  specialty?: string
+  specialty?: string // legacy single specialty (old submissions)
+  specialties?: string[] // quick form: as many as the candidate has
   experienceYears?: number
   settingsWorkedIn?: string[] // Hospital, LTC, Clinic, Home Health, ...
   employmentTypes?: string[] // Contract, Permanent, Ongoing, Locums, Per diem, Travel
   workBasis?: 'full_time' | 'part_time' | 'prn' | 'any'
   shifts?: string[] // Day, Night, Evening, Rotating, Any
   payType?: 'hourly' | 'weekly' | 'monthly' | 'annual' | 'per_shift' | 'per_visit'
+  payMode?: 'range' | 'starting_at' | 'up_to' | 'exact' // quick form: how they think about pay
   minPay?: number
   desiredPay?: number
   payFrequency?: 'weekly' | 'biweekly' | 'twice_monthly' | 'monthly' | 'flexible'
   payNegotiable?: boolean
   travelPreference?: 'local' | 'travel' | 'relocate'
+  openToTravelAnywhere?: boolean // quick form: will go anywhere with better pay
   locations?: LocationPref[]
+  bestContactMethod?: 'text' | 'call' | 'email' | 'other' // quick form
+  bestContactOther?: string // free text when method is 'other' (WhatsApp, Discord…)
   availability?: Availability
   startDate?: string // yyyy-mm-dd
   notes?: string
@@ -88,6 +93,52 @@ export const TRAVEL_LABELS: Record<string, string> = {
   travel: 'Willing to travel',
   relocate: 'Open to relocate',
 }
+
+// How the quick form asks about pay — one unit + one mode + 1–2 numbers.
+export const PAY_MODE_LABELS: Record<string, string> = {
+  range: 'Range',
+  starting_at: 'Starting at',
+  up_to: 'Up to',
+  exact: 'Exact pay',
+}
+
+export const PAY_UNIT_OPTIONS: [string, string][] = [
+  ['hourly', 'Per hour'],
+  ['weekly', 'Per week'],
+]
+
+export const PAY_UNIT_SHORT: Record<string, string> = {
+  hourly: '/hr',
+  weekly: '/wk',
+  monthly: '/mo',
+  annual: '/yr',
+  per_shift: '/shift',
+  per_visit: '/visit',
+}
+
+export const BEST_CONTACT_LABELS: Record<string, string> = {
+  text: 'Text',
+  call: 'Call',
+  email: 'Email',
+  other: 'Other',
+}
+
+// US states (+ DC) — the quick form's state selector is US-only by design.
+export const US_STATES: [string, string][] = [
+  ['AL', 'Alabama'], ['AK', 'Alaska'], ['AZ', 'Arizona'], ['AR', 'Arkansas'],
+  ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'],
+  ['FL', 'Florida'], ['GA', 'Georgia'], ['HI', 'Hawaii'], ['ID', 'Idaho'],
+  ['IL', 'Illinois'], ['IN', 'Indiana'], ['IA', 'Iowa'], ['KS', 'Kansas'],
+  ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['ME', 'Maine'], ['MD', 'Maryland'],
+  ['MA', 'Massachusetts'], ['MI', 'Michigan'], ['MN', 'Minnesota'], ['MS', 'Mississippi'],
+  ['MO', 'Missouri'], ['MT', 'Montana'], ['NE', 'Nebraska'], ['NV', 'Nevada'],
+  ['NH', 'New Hampshire'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'], ['NY', 'New York'],
+  ['NC', 'North Carolina'], ['ND', 'North Dakota'], ['OH', 'Ohio'], ['OK', 'Oklahoma'],
+  ['OR', 'Oregon'], ['PA', 'Pennsylvania'], ['RI', 'Rhode Island'], ['SC', 'South Carolina'],
+  ['SD', 'South Dakota'], ['TN', 'Tennessee'], ['TX', 'Texas'], ['UT', 'Utah'],
+  ['VT', 'Vermont'], ['VA', 'Virginia'], ['WA', 'Washington'], ['WV', 'West Virginia'],
+  ['WI', 'Wisconsin'], ['WY', 'Wyoming'], ['DC', 'Washington, DC'],
+]
 export const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const DAY_STATUS_LABELS: Record<DayStatus, string> = {
   work_day: 'Working · day shift',
@@ -107,16 +158,40 @@ export function prospectName(p: { candidateName?: string | null; dataJson?: stri
   return ''
 }
 
+// Specialties as one displayable line — new multi-value submissions first,
+// legacy single specialty as fallback.
+export function specialtySummary(d?: ProspectData | null): string {
+  if (!d) return ''
+  const many = (d.specialties ?? []).map((s) => s.trim()).filter(Boolean)
+  if (many.length > 0) return many.join(', ')
+  return (d.specialty ?? '').trim()
+}
+
+// "Text" / "Other — WhatsApp"
+export function bestContactSummary(d?: ProspectData | null): string {
+  if (!d?.bestContactMethod) return ''
+  const label = BEST_CONTACT_LABELS[d.bestContactMethod] ?? d.bestContactMethod
+  if (d.bestContactMethod === 'other' && d.bestContactOther?.trim()) {
+    return `${label} — ${d.bestContactOther.trim()}`
+  }
+  return label
+}
+
 export function paySummary(d?: ProspectData | null): string {
   if (!d) return ''
   const hasMin = d.minPay != null && d.minPay > 0
   const hasDesired = d.desiredPay != null && d.desiredPay > 0
   if (!hasMin && !hasDesired) return '' // no numbers — nothing to show on cards
-  const unit = d.payType ? PAY_TYPE_LABELS[d.payType]?.toLowerCase() : ''
-  const range = hasMin && hasDesired
-    ? `$${fmtNum(d.minPay!)}–$${fmtNum(d.desiredPay!)}`
-    : hasMin ? `$${fmtNum(d.minPay!)}+` : `~$${fmtNum(d.desiredPay!)}`
-  return `${range}${unit ? ' ' + unit : ''}`
+  const unit = d.payType ? PAY_UNIT_SHORT[d.payType] ?? ` ${PAY_TYPE_LABELS[d.payType]?.toLowerCase() ?? ''}` : ''
+  // New quick-form modes render exactly how the candidate answered.
+  if (d.payMode === 'up_to' && hasDesired) return `up to $${fmtNum(d.desiredPay!)}${unit}`
+  if (d.payMode === 'starting_at' && hasMin) return `$${fmtNum(d.minPay!)}+${unit}`
+  if (hasMin && hasDesired) {
+    if (d.payMode === 'exact' || d.minPay === d.desiredPay) return `$${fmtNum(d.minPay!)}${unit}`
+    return `$${fmtNum(d.minPay!)}–$${fmtNum(d.desiredPay!)}${unit}`
+  }
+  if (hasMin) return `$${fmtNum(d.minPay!)}+${unit}`
+  return `~$${fmtNum(d.desiredPay!)}${unit}`
 }
 
 function fmtNum(n: number): string {

@@ -50,6 +50,18 @@ export async function POST(req: NextRequest, { params }: Params) {
             ? (() => { try { return JSON.parse(existing.dataJson) as Partial<ProspectData> } catch { return {} } })()
             : {}
           const merged: ProspectData = { ...oldData, ...d } as ProspectData
+          // New answers win — including answers that CLEAR a field. The
+          // client's pay normalization (up_to → no min, starting_at → no
+          // max) sends cleared fields as absent, so a plain spread would
+          // let the old number linger. Drop what the new answer excludes.
+          if (d.payMode === 'up_to') delete merged.minPay
+          if (d.payMode === 'starting_at') delete merged.desiredPay
+          if (d.payMode === 'exact' && (d.minPay ?? d.desiredPay) != null) {
+            merged.minPay = d.minPay ?? d.desiredPay
+            merged.desiredPay = d.minPay ?? d.desiredPay
+          }
+          if (d.bestContactMethod && d.bestContactMethod !== 'other') delete merged.bestContactOther
+          if (d.specialties && d.specialties.length > 0) delete merged.specialty // multi-value replaces the legacy single
           await db.prospect.update({
             where: { id: existing.id },
             data: {

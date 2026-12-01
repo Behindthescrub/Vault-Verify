@@ -4,13 +4,18 @@
 // channel. The recruiter shares ONE link with many candidates; each
 // candidate fills this form separately.
 //
-// Conversion first: the required part is one short block (name + phone or
-// email + the role they want). Everything else — pay, locations, real
-// rotating schedule, notes — lives behind an optional "advanced details"
-// toggle, so nobody bounces off a wall of steps. Draft auto-saves to
-// localStorage. Availability is captured as a repeating 1–4 week cycle,
-// the way healthcare schedules actually work ("Week A nights M/T/F,
-// Week B days T/S/S, repeats every 2 weeks").
+// Conversion first: the only required part is one short block (name + phone
+// or email). The quick part then asks the four things a recruiter actually
+// needs to match — role (job title + specialties, add as many as they have),
+// where they'd work (city + US state + how far they'd travel + open to
+// anywhere with better pay), pay expectation (per hour or per week · range /
+// starting at / up to / exact) and the best way to connect (text / call /
+// email / other). Everything else — employment type, shifts, the real
+// rotating schedule, more locations, notes — lives behind an optional
+// "advanced details" toggle. Draft auto-saves to localStorage. Availability
+// is captured as a repeating 1–4 week cycle, the way healthcare schedules
+// actually work ("Week A nights M/T/F, Week B days T/S/S, repeats every
+// 2 weeks").
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -19,13 +24,13 @@ import { Label } from '@/components/ui/label'
 import { NumberInput } from '@/components/number-input'
 import { api } from '@/lib/client-api'
 import {
-  EMPLOYMENT_TYPE_OPTIONS, SHIFT_OPTIONS, WORK_SETTING_OPTIONS,
-  PAY_TYPE_LABELS, PAY_FREQUENCY_LABELS, WORK_BASIS_LABELS, TRAVEL_LABELS,
+  EMPLOYMENT_TYPE_OPTIONS, SHIFT_OPTIONS, WORK_SETTING_OPTIONS, WORK_BASIS_LABELS,
+  PAY_MODE_LABELS, PAY_UNIT_OPTIONS, BEST_CONTACT_LABELS, US_STATES,
   DAY_LABELS, type Availability, type DayStatus, type LocationPref, type ProspectData,
 } from '@/lib/prospect'
 import {
   CalendarCheck2, Check, CheckCircle2, ChevronDown, FileUp, Loader2,
-  MapPin, PartyPopper, Send, Sparkles, UserRound, Zap,
+  MapPin, PartyPopper, Plus, Send, Sparkles, UserRound, X, Zap,
 } from 'lucide-react'
 
 type PublicInfo = {
@@ -37,13 +42,17 @@ type PublicInfo = {
 
 const BLANK_FORM: ProspectData = {
   firstName: '', lastName: '', phone: '', email: '',
-  jobTitles: '', specialty: '',
+  jobTitles: '', specialties: [''],
   employmentTypes: [], workBasis: 'any', shifts: [], settingsWorkedIn: [],
-  payType: 'hourly', minPay: undefined, desiredPay: undefined, payFrequency: 'weekly', payNegotiable: true,
-  travelPreference: 'travel', locations: [{ city: '', state: '', radiusMiles: undefined }],
+  payType: 'hourly', payMode: 'range', minPay: undefined, desiredPay: undefined,
+  openToTravelAnywhere: undefined,
+  locations: [{ city: '', state: '', radiusMiles: undefined }],
+  bestContactMethod: undefined, bestContactOther: '',
   availability: { mode: 'cycle', cycleWeeks: 2, weeks: weekInit(2) },
   notes: '',
 }
+
+const EMPTY_LOC: LocationPref = { city: '', state: '', radiusMiles: undefined }
 
 function weekInit(n: number): Availability['weeks'] {
   return Array.from({ length: n }, () => ({ shift: 'day' as const, window: '', days: Array(7).fill('available') as DayStatus[] }))
@@ -120,11 +129,33 @@ export function ProspectFill({ token }: { token: string }) {
   }
 
   function setLoc(i: number, patch: Partial<LocationPref>) {
-    setF((s) => ({
-      ...s,
-      locations: (s.locations ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l)),
-    }))
+    setF((s) => {
+      // The primary location row (index 0) always exists in the quick part.
+      const base = s.locations && s.locations.length > 0 ? [...s.locations] : [EMPTY_LOC]
+      while (base.length <= i) base.push(EMPTY_LOC)
+      return { ...s, locations: base.map((l, j) => (j === i ? { ...l, ...patch } : l)) }
+    })
   }
+
+  // Specialty rows — "+" adds another, × removes (always at least one).
+  const specialties = f.specialties?.length ? f.specialties : ['']
+  function setSpecialty(i: number, v: string) {
+    set('specialties', specialties.map((s, j) => (j === i ? v : s)))
+  }
+  function addSpecialty() {
+    set('specialties', [...specialties, ''])
+  }
+  function removeSpecialty(i: number) {
+    if (specialties.length <= 1) return
+    set('specialties', specialties.filter((_, j) => j !== i))
+  }
+
+  // Primary location = the quick part's city/state/travel row.
+  const loc = f.locations?.[0] ?? EMPTY_LOC
+  // Additional areas (advanced) = every row after the primary.
+  const extraLocations = f.locations?.slice(1) ?? []
+  const payMode = f.payMode ?? 'range'
+  const payUnitShort = f.payType === 'weekly' ? 'wk' : 'hr'
 
   // The quick form: who you are, how to reach you, what role you want.
   const quickValid = useMemo(
@@ -150,12 +181,30 @@ export function ProspectFill({ token }: { token: string }) {
         hasWorkPattern ||
         availability.openToExtraShifts === true ||
         !!(availability.timeOffNotes ?? '').trim()
+      // Pay numbers are normalized to the mode the candidate picked:
+      // starting_at → only min, up_to → only max, exact → both equal.
+      const specList = specialties.map((s) => s.trim()).filter(Boolean)
+      const hasPay = (f.minPay ?? 0) > 0 || (f.desiredPay ?? 0) > 0
+      const payFrom = payMode === 'up_to' ? undefined : f.minPay || undefined
+      const payTo = payMode === 'starting_at' ? undefined : f.desiredPay || undefined
+      const payExact = payMode === 'exact' ? (f.minPay || f.desiredPay || undefined) : undefined
       const payload: ProspectData = {
         ...f,
         phone: f.phone?.trim() || undefined,
         email: f.email?.trim() || undefined,
-        minPay: f.minPay || undefined,
-        desiredPay: f.desiredPay || undefined,
+        jobTitles: f.jobTitles?.trim() || undefined,
+        specialty: undefined, // legacy single field — new rows use specialties
+        specialties: specList.length > 0 ? specList : undefined,
+        payType: hasPay ? (f.payType === 'weekly' ? 'weekly' : 'hourly') : undefined,
+        payMode: hasPay ? payMode : undefined,
+        minPay: payExact ?? payFrom,
+        desiredPay: payExact ?? payTo,
+        payFrequency: undefined, // no longer asked — keep old records untouched
+        payNegotiable: f.payNegotiable || undefined,
+        travelPreference: undefined, // replaced by travel miles + open-to-anywhere
+        openToTravelAnywhere: f.openToTravelAnywhere || undefined,
+        bestContactMethod: f.bestContactMethod || undefined,
+        bestContactOther: f.bestContactMethod === 'other' ? (f.bestContactOther?.trim() || undefined) : undefined,
         locations: (f.locations ?? []).filter((l) => l.city.trim() !== '' || l.state.trim() !== ''),
         availability: advanced && availabilityMeaningful
           ? {
@@ -287,7 +336,7 @@ export function ProspectFill({ token }: { token: string }) {
           We don&apos;t believe in cold calling.
         </h1>
         <p className="text-[13.5px] text-[#A8CFB8] mt-1.5 leading-relaxed max-w-[560px]">
-          {`Tell us what the right opportunity looks like for you, and ${info.company} will only reach out when they actually have it. Takes about 60 seconds — no account needed.`}
+          {`Tell us what the right opportunity looks like for you, and ${info.company} will only reach out when they actually have it. Takes about 2 minutes — no account needed.`}
         </p>
         <div className="flex items-center gap-2 mt-3 flex-wrap">
           <span className="inline-flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-full px-3 py-1.5 text-[12px] font-semibold">
@@ -305,7 +354,7 @@ export function ProspectFill({ token }: { token: string }) {
       <div className="px-6 sm:px-10 pt-6">
         <div className="flex items-baseline justify-between gap-3 flex-wrap">
           <h2 className="text-[17px] font-extrabold tracking-tight text-[#0f172a]">The quick part</h2>
-          <span className="text-[11.5px] font-bold text-[#1E6B3C] bg-[#E9F5EC] border border-[#CBE8D6] rounded-full px-2.5 py-1">required · ~60 seconds</span>
+          <span className="text-[11.5px] font-bold text-[#1E6B3C] bg-[#E9F5EC] border border-[#CBE8D6] rounded-full px-2.5 py-1">required · ~2 minutes</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-4">
           <Field label="First name *"><Input value={f.firstName} onChange={(e) => set('firstName', e.target.value)} placeholder="Jordan" className="h-11" /></Field>
@@ -316,13 +365,103 @@ export function ProspectFill({ token }: { token: string }) {
           <Field label="Email *">
             <Input type="email" value={f.email ?? ''} onChange={(e) => set('email', e.target.value)} placeholder="jordan@email.com" className="h-11" />
           </Field>
-          <div className="sm:col-span-2">
-            <Field label="What role are you looking for?">
-              <Input value={f.jobTitles ?? ''} onChange={(e) => set('jobTitles', e.target.value)} placeholder="RN, LPN, CT Tech, Surg Tech…" className="h-11" />
-            </Field>
+        </div>
+        <p className="text-[11.5px] text-[#94a3b8] mt-2.5">* Phone or email — either one is fine, we just need one way to reach you. Everything below is optional, but it helps us match you faster.</p>
+
+        {/* 1 — Role: job title + specialties (add as many as they have) */}
+        <div className="mt-6 pt-5 border-t border-dashed border-[#e2e8f0] space-y-4">
+          <QuickHead n={1} title="What role are you looking for?" sub="The job title you want — plus your specialty if you have one (or more)." />
+          <Field label="Job title">
+            <Input value={f.jobTitles ?? ''} onChange={(e) => set('jobTitles', e.target.value)} placeholder="RN, LPN, CT Tech, Surg Tech…" className="h-11" maxLength={200} />
+          </Field>
+          <div>
+            <span className="block text-[10.5px] font-bold tracking-[0.6px] uppercase text-[#334155] mb-1.5">Specialty — add as many as you have</span>
+            <div className="space-y-2">
+              {specialties.map((s, i) => (
+                <div key={i} className="flex gap-2">
+                  <Input value={s} onChange={(e) => setSpecialty(i, e.target.value)} placeholder="ICU, Med-Surg, Endoscopy…" className="h-11" maxLength={60} />
+                  {specialties.length > 1 && (
+                    <button type="button" onClick={() => removeSpecialty(i)} aria-label="Remove specialty"
+                      className="w-11 h-11 shrink-0 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] text-[#94a3b8] hover:text-[#E5484D] hover:border-[#f3b8ba] hover:bg-[#FDEEEE] inline-flex items-center justify-center cursor-pointer transition-colors">
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <Button variant="outline" onClick={addSpecialty} className="h-10 mt-2 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
+              <Plus className="w-4 h-4" /> Add another specialty
+            </Button>
           </div>
         </div>
-        <p className="text-[11.5px] text-[#94a3b8] mt-2.5">* Phone or email — either one is fine, we just need one way to reach you.</p>
+
+        {/* 2 — Location: city + state (US only) + travel miles + open to anywhere */}
+        <div className="mt-6 pt-5 border-t border-dashed border-[#e2e8f0] space-y-4">
+          <QuickHead n={2} title="Where are you looking to work?" sub="Your city and state — and how far you'd actually go." />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <Field label="City">
+              <Input value={loc.city} onChange={(e) => setLoc(0, { city: e.target.value })} placeholder="Atlanta" className="h-11" maxLength={80} />
+            </Field>
+            <Field label="State (US)">
+              <SelectLike value={loc.state} onChange={(v) => setLoc(0, { state: v })} options={[['', 'Select a state…'], ...US_STATES]} />
+            </Field>
+            <Field label="Willing to travel (miles)">
+              <NumberInput value={loc.radiusMiles ?? 0} onChange={(v) => setLoc(0, { radiusMiles: v || undefined })} step={5} placeholder="e.g. 50" className="h-11" />
+            </Field>
+          </div>
+          <CheckToggle checked={!!f.openToTravelAnywhere} onClick={() => set('openToTravelAnywhere', !f.openToTravelAnywhere)}>
+            I&apos;m open to traveling anywhere if the pay is better
+          </CheckToggle>
+        </div>
+
+        {/* 3 — Pay expectation: hourly or weekly · range / starting at / up to / exact */}
+        <div className="mt-6 pt-5 border-t border-dashed border-[#e2e8f0] space-y-4">
+          <QuickHead n={3} title="What pay are you expecting?" sub="Rough numbers are fine — this is just so nobody wastes your time." />
+          <RadioRow label="Per hour or per week?" options={PAY_UNIT_OPTIONS} value={f.payType === 'weekly' ? 'weekly' : 'hourly'}
+            onChange={(v) => set('payType', v as ProspectData['payType'])} />
+          <RadioRow label="How do you think about it?" options={Object.entries(PAY_MODE_LABELS)} value={payMode}
+            onChange={(v) => set('payMode', v as ProspectData['payMode'])} />
+          {payMode === 'range' && (
+            <div className="grid grid-cols-2 gap-3.5">
+              <Field label={`From ($/${payUnitShort})`}>
+                <NumberInput value={f.minPay ?? 0} onChange={(v) => set('minPay', v || undefined)} step={0.5} placeholder="e.g. 45" className="h-11" />
+              </Field>
+              <Field label={`To ($/${payUnitShort})`}>
+                <NumberInput value={f.desiredPay ?? 0} onChange={(v) => set('desiredPay', v || undefined)} step={0.5} placeholder="e.g. 55" className="h-11" />
+              </Field>
+            </div>
+          )}
+          {payMode === 'starting_at' && (
+            <Field label={`Starting at ($/${payUnitShort})`}>
+              <NumberInput value={f.minPay ?? 0} onChange={(v) => set('minPay', v || undefined)} step={0.5} placeholder="e.g. 45" className="h-11" />
+            </Field>
+          )}
+          {payMode === 'up_to' && (
+            <Field label={`Up to ($/${payUnitShort})`}>
+              <NumberInput value={f.desiredPay ?? 0} onChange={(v) => set('desiredPay', v || undefined)} step={0.5} placeholder="e.g. 55" className="h-11" />
+            </Field>
+          )}
+          {payMode === 'exact' && (
+            <Field label={`Exact pay ($/${payUnitShort})`}>
+              <NumberInput value={f.minPay ?? f.desiredPay ?? 0} onChange={(v) => { set('minPay', v || undefined); set('desiredPay', v || undefined) }} step={0.5} placeholder="e.g. 50" className="h-11" />
+            </Field>
+          )}
+          <CheckToggle checked={!!f.payNegotiable} onClick={() => set('payNegotiable', !f.payNegotiable)}>
+            I&apos;m flexible on compensation
+          </CheckToggle>
+        </div>
+
+        {/* 4 — Best way to connect */}
+        <div className="mt-6 pt-5 border-t border-dashed border-[#e2e8f0] space-y-4">
+          <QuickHead n={4} title="Best way to connect with you" sub="Where should we reach out first?" />
+          <RadioRow label="Mode" options={Object.entries(BEST_CONTACT_LABELS)} value={f.bestContactMethod ?? ''}
+            onChange={(v) => set('bestContactMethod', (f.bestContactMethod === v ? undefined : v) as ProspectData['bestContactMethod'])} />
+          {f.bestContactMethod === 'other' && (
+            <Field label="How should we reach you?">
+              <Input value={f.bestContactOther ?? ''} onChange={(e) => set('bestContactOther', e.target.value)} placeholder="e.g. WhatsApp, Telegram…" className="h-11" maxLength={80} />
+            </Field>
+          )}
+        </div>
         {!quickValid && attempted && (
           <p className="text-[12px] font-semibold text-[#E5484D] mt-2">
             Add your first name, last name, and a phone number or email — so we know who we&apos;re talking to.
@@ -345,7 +484,7 @@ export function ProspectFill({ token }: { token: string }) {
               {advanced ? 'Advanced details (optional) — you can fold these away' : 'Add advanced details — optional'}
             </span>
             <span className="block text-[11.5px] text-[#64748b] mt-0.5">
-              Pay, locations, your real rotating schedule, notes… skip anything — it all helps us match you faster.
+              Employment type, shifts, more locations, your real rotating schedule, notes… skip anything — it all helps us match you faster.
             </span>
           </span>
           <ChevronDown className={`w-4 h-4 shrink-0 ml-auto text-[#64748b] transition-transform ${advanced ? 'rotate-180' : ''}`} />
@@ -358,9 +497,6 @@ export function ProspectFill({ token }: { token: string }) {
             <Block title="The opportunity" sub="What kind of work are you actually looking for?">
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <Field label="Specialty (optional)">
-                    <Input value={f.specialty ?? ''} onChange={(e) => set('specialty', e.target.value)} placeholder="ICU, Med-Surg, Endoscopy…" className="h-11" />
-                  </Field>
                   <Field label="Years of experience (optional)">
                     <NumberInput value={f.experienceYears ?? 0} onChange={(v) => set('experienceYears', v)} step={0.5} placeholder="e.g. 5" className="h-11" />
                   </Field>
@@ -376,63 +512,26 @@ export function ProspectFill({ token }: { token: string }) {
               </div>
             </Block>
 
-            {/* Pay */}
-            <Block title="Pay" sub="What compensation makes sense for you? Rough is fine.">
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  <Field label="Pay type">
-                    <SelectLike value={f.payType ?? 'hourly'} onChange={(v) => set('payType', v as ProspectData['payType'])}
-                      options={Object.entries(PAY_TYPE_LABELS)} />
-                  </Field>
-                  <Field label="Minimum pay">
-                    <NumberInput value={f.minPay ?? 0} onChange={(v) => set('minPay', v)} step={0.5} placeholder="e.g. 45" className="h-11" />
-                  </Field>
-                  <Field label="Desired pay (optional)">
-                    <NumberInput value={f.desiredPay ?? 0} onChange={(v) => set('desiredPay', v)} step={0.5} placeholder="e.g. 55" className="h-11" />
-                  </Field>
-                </div>
-                <Field label="How do you want to be paid?">
-                  <SelectLike value={f.payFrequency ?? 'weekly'} onChange={(v) => set('payFrequency', v as ProspectData['payFrequency'])}
-                    options={Object.entries(PAY_FREQUENCY_LABELS)} />
-                </Field>
-                <button type="button" onClick={() => set('payNegotiable', !f.payNegotiable)}
-                  className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
-                    f.payNegotiable ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0]'
-                  }`}>
-                  <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${f.payNegotiable ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
-                    {f.payNegotiable && <Check className="w-3 h-3 text-white" />}
-                  </span>
-                  <span className="text-[13px] font-semibold text-[#334155]">I&apos;m flexible on compensation</span>
-                </button>
-              </div>
-            </Block>
-
-            {/* Locations */}
-            <Block title="Locations" sub="Where would you actually work? Add as many as you like.">
-              <div className="space-y-4">
-                <RadioRow label="Travel preference" options={Object.entries(TRAVEL_LABELS)} value={f.travelPreference ?? 'travel'}
-                  onChange={(v) => set('travelPreference', v as ProspectData['travelPreference'])} />
-                <div className="space-y-2.5">
-                  {(f.locations ?? []).map((loc, i) => (
-                    <div key={i} className="flex items-end gap-2 rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-3.5 py-3">
-                      <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        <Field label="City"><Input value={loc.city} onChange={(e) => setLoc(i, { city: e.target.value })} placeholder="Atlanta" className="h-10" /></Field>
-                        <Field label="State"><Input value={loc.state} onChange={(e) => setLoc(i, { state: e.target.value.toUpperCase().slice(0, 2) })} placeholder="GA" className="h-10" /></Field>
-                        <Field label="Radius (mi)">
-                          <NumberInput value={loc.radiusMiles ?? 0} onChange={(v) => setLoc(i, { radiusMiles: v || undefined })} step={5} placeholder="50" className="h-10" />
-                        </Field>
-                      </div>
-                      {(f.locations ?? []).length > 1 && (
-                        <Button variant="ghost" size="sm" onClick={() => set('locations', (f.locations ?? []).filter((_, j) => j !== i))}
-                          className="h-9 text-[#E5484D] hover:bg-[#FDEEEE] mb-0.5">Remove</Button>
-                      )}
+            {/* More locations — the primary city/state/travel row lives in the quick part */}
+            <Block title="More locations (optional)" sub="Open to more than one area? Add them — travelers, this one's for you.">
+              <div className="space-y-2.5">
+                {extraLocations.map((xloc, i) => (
+                  <div key={i + 1} className="flex items-end gap-2 rounded-2xl border border-[#eaeef5] bg-[#fafbff] px-3.5 py-3">
+                    <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <Field label="City"><Input value={xloc.city} onChange={(e) => setLoc(i + 1, { city: e.target.value })} placeholder="Atlanta" className="h-10" /></Field>
+                      <Field label="State (US)"><SelectLike className="h-10" value={xloc.state} onChange={(v) => setLoc(i + 1, { state: v })} options={[['', 'Any state…'], ...US_STATES]} /></Field>
+                      <Field label="Radius (mi)">
+                        <NumberInput value={xloc.radiusMiles ?? 0} onChange={(v) => setLoc(i + 1, { radiusMiles: v || undefined })} step={5} placeholder="50" className="h-10" />
+                      </Field>
                     </div>
-                  ))}
-                  <Button variant="outline" onClick={() => set('locations', [...(f.locations ?? []), { city: '', state: '', radiusMiles: undefined }])}
-                    className="h-10 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
-                    <MapPin className="w-4 h-4" /> Add another location
-                  </Button>
-                </div>
+                    <Button variant="ghost" size="sm" onClick={() => set('locations', (f.locations ?? []).filter((_, j) => j !== i + 1))}
+                      className="h-9 text-[#E5484D] hover:bg-[#FDEEEE] mb-0.5">Remove</Button>
+                  </div>
+                ))}
+                <Button variant="outline" onClick={() => set('locations', [...(f.locations ?? []), { city: '', state: '', radiusMiles: undefined }])}
+                  className="h-10 border-dashed border-[#9DDBB6] text-[#1E6B3C] font-bold gap-1.5">
+                  <MapPin className="w-4 h-4" /> Add another location
+                </Button>
                 <Field label="Earliest start date (optional)">
                   <Input type="date" value={f.startDate ?? ''} onChange={(e) => set('startDate', e.target.value)} className="h-11" />
                 </Field>
@@ -568,6 +667,34 @@ function toggle(list: string[], v: string): string[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
 }
 
+// Numbered header for a quick-part group — keeps the four questions
+// scannable: 1 role · 2 location · 3 pay · 4 best way to connect.
+function QuickHead({ n, title, sub }: { n: number; title: string; sub: string }) {
+  return (
+    <div className="flex items-start gap-2.5">
+      <span className="w-6 h-6 rounded-lg bg-[#0E3B32] text-white text-[11px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">{n}</span>
+      <div>
+        <div className="text-[15px] font-extrabold tracking-tight text-[#0f172a]">{title}</div>
+        <p className="text-[12.5px] text-[#64748b] mt-0.5 leading-relaxed m-0">{sub}</p>
+      </div>
+    </div>
+  )
+}
+
+function CheckToggle({ checked, onClick, children }: { checked: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={checked}
+      className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left w-full cursor-pointer transition-colors ${
+        checked ? 'bg-[#E9F5EC] border-[#CBE8D6]' : 'bg-[#f8fafc] border-[#e2e8f0] hover:border-[#b8c2d4]'
+      }`}>
+      <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${checked ? 'bg-[#1F7A44] border-[#1F7A44]' : 'bg-white border-[#cbd5e1]'}`}>
+        {checked && <Check className="w-3 h-3 text-white" />}
+      </span>
+      <span className="text-[13px] font-semibold text-[#334155]">{children}</span>
+    </button>
+  )
+}
+
 // ─── small building blocks ───────────────────────────────────────────
 
 function Block({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
@@ -628,12 +755,12 @@ function RadioRow({ label, options, value, onChange }: {
   )
 }
 
-function SelectLike({ value, onChange, options }: {
-  value: string; onChange: (v: string) => void; options: [string, string][]
+function SelectLike({ value, onChange, options, className = 'h-11' }: {
+  value: string; onChange: (v: string) => void; options: [string, string][]; className?: string
 }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)}
-      className="w-full h-11 rounded-xl border border-[#d8dee9] px-3.5 text-[14px] font-medium bg-white focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] outline-none">
+      className={`w-full ${className} rounded-xl border border-[#d8dee9] px-3.5 text-[14px] font-medium bg-white focus:border-[#1F7A44] focus:ring-4 focus:ring-[rgba(31,122,68,0.12)] outline-none cursor-pointer`}>
       {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
     </select>
   )
