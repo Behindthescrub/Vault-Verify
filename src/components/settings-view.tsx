@@ -81,7 +81,7 @@ export function SettingsView({ user, settings, onSettingsChange }: Props) {
     setAiTestMsg('')
     setAiTestKind('')
     try {
-      const d = await api<{ ok: boolean; reply?: string; error?: string }>('/api/ai/test', {
+      const d = await api<{ ok: boolean; reply?: string; error?: string }>('/api/ai/test-connection', {
         method: 'POST',
         body: JSON.stringify({
           provider: aiProvider,
