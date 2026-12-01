@@ -256,6 +256,19 @@ export type ProspectDetailRow = ProspectListRow & {
   notes: ProspectNoteRow[]
   stageHistory: StageHistoryRow[]
   followUps: FollowUpRow[]
+  opens: {
+    total: number
+    firstAt: string | null
+    lastAt: string | null
+    places: { label: string; count: number }[]
+  } | null
+}
+
+export type LinkLocationRow = {
+  country: string
+  countryCode: string | null
+  opens: number
+  cities: { city: string; opens: number }[]
 }
 
 export type ProspectLinkRow = {
@@ -272,6 +285,7 @@ export type ProspectLinkRow = {
   lastViewedAt: string | null
   archivedAt: string | null
   createdAt: string
+  openLocations: LinkLocationRow[]
 }
 
 export type ProspectLinksOverall = {
@@ -283,6 +297,7 @@ export type ProspectLinksOverall = {
   both: number
   lastViewedAt: string | null
   unattributed: number
+  openLocations: LinkLocationRow[]
 }
 
 export type FollowUpRow = {

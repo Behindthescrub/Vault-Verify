@@ -15,6 +15,59 @@ type LinkStats = {
   lastViewedAt: Date | null
 }
 
+type LinkLocations = {
+  country: string
+  countryCode: string | null
+  opens: number
+  cities: { city: string; opens: number }[]
+}
+
+// Group ProspectOpen rows into a location summary: top countries (desc),
+// top 3 cities inside each. "Unknown" when the geolocation lookup could not
+// resolve anything. Merges across links when linkId is omitted (overall).
+function buildLocations(
+  countryRows: { linkId: string; country: string | null; countryCode: string | null; _count: { _all: number } }[],
+  cityRows: { linkId: string; countryCode: string | null; city: string | null; _count: { _all: number } }[],
+  linkId?: string,
+): LinkLocations[] {
+  const countries = new Map<string, LinkLocations & { cityMap: Map<string, { city: string; opens: number }> }>()
+  const keyOf = (code: string | null, name: string | null) => code ?? `#${name?.trim() || 'Unknown'}`
+
+  for (const r of countryRows) {
+    if (r._count._all <= 0) continue
+    if (linkId && r.linkId !== linkId) continue
+    const key = keyOf(r.countryCode, r.country)
+    const entry =
+      countries.get(key) ??
+      {
+        country: r.country?.trim() || r.countryCode?.trim() || 'Unknown',
+        countryCode: r.countryCode?.trim() || null,
+        opens: 0,
+        cities: [],
+        cityMap: new Map<string, { city: string; opens: number }>(),
+      }
+    entry.opens += r._count._all
+    countries.set(key, entry)
+  }
+
+  for (const c of cityRows) {
+    if (!c.city?.trim()) continue
+    if (linkId && c.linkId !== linkId) continue
+    const entry = countries.get(keyOf(c.countryCode, null))
+    if (!entry) continue // city whose country row was filtered out
+    const prev = entry.cityMap.get(c.city) ?? { city: c.city, opens: 0 }
+    prev.opens += c._count._all
+    entry.cityMap.set(c.city, prev)
+  }
+
+  return [...countries.values()]
+    .map(({ cityMap, ...rest }) => ({
+      ...rest,
+      cities: [...cityMap.values()].sort((a, b) => b.opens - a.opens).slice(0, 3),
+    }))
+    .sort((a, b) => b.opens - a.opens)
+}
+
 // GET /api/prospects/links — every share link with funnel stats.
 // The PRIMARY link is auto-created on first call and can never be revoked —
 // one permanent link per account from day one. Extra channel links
@@ -85,6 +138,22 @@ export async function GET() {
       }
     }
 
+    // 3) where the opens came from (India vs US …) — per link + overall.
+    //    Grouped in SQL: the result is one row per link × country (tiny).
+    const [opensByCountry, opensByCity] = await Promise.all([
+      db.prospectOpen.groupBy({
+        by: ['linkId', 'country', 'countryCode'],
+        _count: { _all: true },
+        where: { link: { userId: user.id } },
+      }),
+      db.prospectOpen.groupBy({
+        by: ['linkId', 'countryCode', 'city'],
+        _count: { _all: true },
+        where: { link: { userId: user.id }, city: { not: null } },
+      }),
+    ])
+    const overallLocations = buildLocations(opensByCountry, opensByCity)
+
     return NextResponse.json({
       links: links.map((l) => ({
         id: l.id,
@@ -100,10 +169,12 @@ export async function GET() {
         lastViewedAt: l.lastViewedAt,
         archivedAt: l.archivedAt,
         createdAt: l.createdAt,
+        openLocations: buildLocations(opensByCountry, opensByCity, l.id),
       })),
       overall: {
         ...overall,
         unattributed,
+        openLocations: overallLocations,
       },
     })
   } catch {
@@ -143,6 +214,7 @@ export async function POST(req: NextRequest) {
         lastViewedAt: null,
         archivedAt: null,
         createdAt: link.createdAt,
+        openLocations: [],
       },
     })
   } catch {

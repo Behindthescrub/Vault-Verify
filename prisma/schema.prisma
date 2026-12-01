@@ -175,6 +175,8 @@ model ProspectLink {
   archivedAt   DateTime? // soft-stop an extra channel link (primary cannot be archived)
   createdAt    DateTime  @default(now())
 
+  opens        ProspectOpen[]
+
   @@index([userId, channel])
 }
 
@@ -213,9 +215,33 @@ model Prospect {
   notes         ProspectNote[]
   stageHistory  ProspectStageHistory[]
   followUps     FollowUp[]
+  opens         ProspectOpen[]
 
   @@index([userId, createdAt])
   @@index([userId, stage])
+}
+
+// ─── Link open events (location analytics) ────────────────────────
+// One row per open of a share link — tells the recruiter WHERE the link
+// was opened from (India vs US etc.), even when nobody submits.
+// Privacy: stores only the DERIVED country/region/city — the raw IP is
+// used transiently and is NEVER persisted. prospectId is filled in when
+// the same visitor (random `pv` cookie) later submits the form.
+model ProspectOpen {
+  id          String       @id @default(cuid())
+  linkId      String
+  link        ProspectLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  prospectId  String?
+  prospect    Prospect?    @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  visitorId   String? // random cookie id — no personal data
+  country     String? // "India", "United States"
+  countryCode String? // "IN", "US" — grouping / fallback label
+  region      String? // state / province
+  city        String?
+  createdAt   DateTime     @default(now())
+
+  @@index([linkId, createdAt])
+  @@index([prospectId])
 }
 
 // ─── Candidate timeline: dated contact log entries + remarks ────────

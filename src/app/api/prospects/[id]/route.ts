@@ -24,13 +24,26 @@ export async function GET(_req: NextRequest, { params }: Params) {
   })
   if (!p) return NextResponse.json({ error: 'Candidate not found' }, { status: 404 })
 
-  const [followUps, link] = await Promise.all([
+  const [followUps, link, openRows] = await Promise.all([
     db.followUp.findMany({
       where: { prospectId: p.id, doneAt: null },
       orderBy: { dueAt: 'asc' },
     }),
     p.linkId ? db.prospectLink.findUnique({ where: { id: p.linkId }, select: { channel: true } }) : null,
+    db.prospectOpen.findMany({
+      where: { prospectId: p.id },
+      orderBy: { createdAt: 'asc' },
+      select: { country: true, countryCode: true, region: true, city: true, createdAt: true },
+    }),
   ])
+
+  // Where the link was opened from for THIS candidate (derived location
+  // only — the raw IP is never stored). Grouped into place × count.
+  const placeMap = new Map<string, number>()
+  for (const r of openRows) {
+    const label = [r.city?.trim(), r.region?.trim(), r.country?.trim()].filter(Boolean).join(', ') || 'Unknown'
+    placeMap.set(label, (placeMap.get(label) ?? 0) + 1)
+  }
 
   return NextResponse.json({
     prospect: {
@@ -58,6 +71,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
       notes: p.notes,
       stageHistory: p.stageHistory,
       followUps,
+      opens: {
+        total: openRows.length,
+        firstAt: openRows[0]?.createdAt ?? null,
+        lastAt: openRows[openRows.length - 1]?.createdAt ?? null,
+        places: [...placeMap.entries()]
+          .map(([label, count]) => ({ label, count }))
+          .sort((a, b) => b.count - a.count),
+      },
     },
   })
 }

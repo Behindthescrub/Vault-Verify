@@ -658,6 +658,10 @@ export function ProspectFill({ token }: { token: string }) {
           <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
           Your answers save automatically on this device — you can finish later.
         </p>
+        <p className="text-[11.5px] text-[#94a3b8] mt-1.5 flex items-center gap-1.5">
+          <MapPin className="w-3.5 h-3.5 shrink-0" />
+          We note the country this form is opened from, so {info.company} knows where you are. Your IP address is never stored.
+        </p>
       </div>
     </Shell>
   )

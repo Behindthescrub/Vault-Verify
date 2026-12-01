@@ -17,8 +17,18 @@ import type { ProspectLinkRow, ProspectLinksOverall } from '@/lib/types'
 import { fmtEtDate, relDaysEt } from '@/lib/est-time'
 import {
   Check, CheckSquare, ChevronDown, Copy, Facebook, Link2, Linkedin, Loader2, Mail,
-  MessageCircle, MessageSquare, Paperclip, Phone, Plus, Zap,
+  MapPin, MessageCircle, MessageSquare, Paperclip, Phone, Plus, Zap,
 } from 'lucide-react'
+
+function OpenLocationsInline({ locations }: { locations: { country: string; opens: number }[] }) {
+  if (!locations.length) return null
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-[#475569]">
+      <MapPin className="w-3.5 h-3.5 text-[#94a3b8]" />
+      {locations.map((l) => `${l.country} ${l.opens}`).join(' · ')}
+    </span>
+  )
+}
 
 const CHANNELS: { key: string; label: string; icon: React.ReactNode; hint: string }[] = [
   { key: 'linkedin', label: 'LinkedIn', icon: <Linkedin className="w-4 h-4" />, hint: 'Post it in LinkedIn groups / DMs' },
@@ -176,6 +186,18 @@ export function ProspectLinksView({ onChanged }: { onChanged: () => void }) {
                   <Mail className="w-3.5 h-3.5" /> Email
                 </a>
               </div>
+              {primary.openLocations.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-1.5" data-testid="primary-open-locations">
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#A8CFB8] inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" /> Opens from
+                  </span>
+                  {primary.openLocations.map((loc) => (
+                    <span key={loc.country} className="text-[12px] font-semibold text-white/90">
+                      {loc.country} <span className="text-[#7BE3A2] font-extrabold">{loc.opens}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -190,6 +212,23 @@ export function ProspectLinksView({ onChanged }: { onChanged: () => void }) {
           <FunnelStat value={overall.phone} label="phone present" />
           <FunnelStat value={overall.email} label="email present" />
           <FunnelStat value={overall.both} label="phone + email" />
+        </div>
+      )}
+
+      {/* ===== Opens by location ===== */}
+      {overall && overall.openLocations.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mb-5" data-testid="overall-open-locations">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#94a3b8] inline-flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5" /> Opens by location
+          </span>
+          {overall.openLocations.map((loc) => (
+            <span key={loc.country} title={loc.cities.map((c) => `${c.city} ${c.opens}`).join(' · ')}
+              className="text-[11.5px] font-bold text-[#334155] bg-[#E9F5EC] border border-[#CBE8D6] rounded-lg px-2.5 py-1">
+              {loc.country}
+              {loc.cities.length > 0 && <span className="text-[#64748b] font-semibold"> ({loc.cities.map((c) => c.city).slice(0, 2).join(', ')})</span>}
+              {' '}<span className="text-[#1E6B3C] font-extrabold">{loc.opens}</span>
+            </span>
+          ))}
         </div>
       )}
 
@@ -237,12 +276,13 @@ export function ProspectLinksView({ onChanged }: { onChanged: () => void }) {
                           <span className="text-[10px] font-extrabold uppercase tracking-wide bg-[#f1f5f9] text-[#94a3b8] border border-[#e2e8f0] px-2 py-0.5 rounded-md">paused</span>
                         )}
                       </div>
-                      <div className="text-[11.5px] text-[#94a3b8] mt-1 flex flex-wrap gap-x-3">
+                      <div className="text-[11.5px] text-[#94a3b8] mt-1 flex flex-wrap gap-x-3 gap-y-1">
                         <span className="font-bold text-[#475569]">{l.views} opens</span>
                         <span className="font-bold text-[#475569]">{l.submissions} candidates{conv != null ? ` · ${conv}%` : ''}</span>
                         {l.resumes > 0 && <span>{l.resumes} resume{l.resumes === 1 ? '' : 's'}</span>}
                         {l.phone > 0 && <span>{l.phone} phone</span>}
                         {l.email > 0 && <span>{l.email} email</span>}
+                        {l.openLocations.length > 0 && <OpenLocationsInline locations={l.openLocations} />}
                         <span>created {fmtEtDate(l.createdAt)}</span>
                         {l.lastViewedAt && <span>last open {relDaysEt(l.lastViewedAt) ?? fmtEtDate(l.lastViewedAt)}</span>}
                       </div>

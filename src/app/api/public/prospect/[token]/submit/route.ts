@@ -1,10 +1,50 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { prospectDataSchema } from '@/lib/prospect-schema'
 import { findDuplicates } from '@/lib/dedupe'
+import { locateRequest } from '@/lib/geo'
 import type { ProspectData } from '@/lib/prospect'
 
 type Params = { params: Promise<{ token: string }> }
+
+// Tie this visitor's link opens (the `pv` cookie) to the candidate row, so
+// the recruiter sees "opened from India" on the candidate's profile. If the
+// cookie is missing or never opened the form (other device), record the
+// submit-time location instead — every submitted candidate ends up with at
+// least one location row. Runs after() the response; never breaks the submit.
+function attributeOpens(req: NextRequest, linkId: string, prospectId: string) {
+  after(async () => {
+    try {
+      const visitorId = req.cookies.get('pv')?.value
+      if (visitorId) {
+        const attributed = await db.prospectOpen.updateMany({
+          where: {
+            linkId,
+            visitorId,
+            prospectId: null,
+            createdAt: { gte: new Date(Date.now() - 90 * 24 * 3600 * 1000) },
+          },
+          data: { prospectId },
+        })
+        if (attributed.count > 0) return
+      }
+      const geo = await locateRequest(req.headers)
+      await db.prospectOpen.create({
+        data: {
+          linkId,
+          prospectId,
+          visitorId: visitorId ?? null,
+          ...(geo
+            ? { country: geo.country, countryCode: geo.countryCode, region: geo.region, city: geo.city }
+            : {}),
+        },
+      })
+    } catch {
+      /* analytics must never break the submit */
+    }
+  })
+}
 
 // POST /api/public/prospect/[token]/submit — candidate submits the quick
 // career-preferences form. Token-only, no account. Requires name, one
@@ -86,6 +126,7 @@ export async function POST(req: NextRequest, { params }: Params) {
           await db.prospectLink
             .update({ where: { id: link.id }, data: { submissions: { increment: 1 } } })
             .catch(() => {})
+          attributeOpens(req, link.id, existing.id)
           return NextResponse.json({ ok: true, submittedAt: now.toISOString(), token: existing.token, updated: true })
         }
       }
@@ -110,6 +151,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       await db.prospectLink
         .update({ where: { id: link.id }, data: { submissions: { increment: 1 } } })
         .catch(() => {})
+      attributeOpens(req, link.id, prospect.id)
       // The prospect's own token doubles as the resume-upload capability.
       return NextResponse.json({ ok: true, submittedAt: now.toISOString(), token: prospect.token })
     }

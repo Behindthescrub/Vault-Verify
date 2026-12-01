@@ -23,7 +23,7 @@ import {
 } from '@/lib/prospect'
 import {
   Archive, Bell, CalendarClock, Check, CheckSquare, ChevronDown, Clock, Copy, Download,
-  Flame, History, Loader2, Mail, Paperclip, Phone, Plus, Send, Snowflake, StickyNote, ThermometerSun, Trash2, UserRound, X,
+  Flame, History, Loader2, Mail, MapPin, Paperclip, Phone, Plus, Send, Snowflake, StickyNote, ThermometerSun, Trash2, UserRound, X,
 } from 'lucide-react'
 
 export function candidateDisplayName(p: { candidateName?: string | null; data?: ProspectData | null; label?: string | null }): string {
@@ -372,6 +372,20 @@ function ProfileTab({ detail }: { detail: ProspectDetailRow }) {
   const d = detail.data
   return (
     <div className="space-y-3.5 pt-1">
+      {detail.opens && detail.opens.total > 0 && (
+        <div className="rounded-2xl border border-[#eaeef5] bg-[#f8fafc] px-4 py-3" data-testid="opened-from">
+          <div className="text-[10.5px] font-extrabold uppercase tracking-[0.7px] text-[#334155] mb-1.5 flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-[#1F7A44]" /> Opened from
+          </div>
+          <div className="text-[12.5px] text-[#0f172a] font-medium leading-relaxed">
+            {detail.opens.places.map((pl) => `${pl.label}${pl.count > 1 ? ` (${pl.count}×)` : ''}`).join(' · ')}
+            <span className="text-[#94a3b8] font-normal">
+              {' '}- {detail.opens.total} open{detail.opens.total === 1 ? '' : 's'}
+              {detail.opens.firstAt ? `, first ${fmtEtDate(detail.opens.firstAt)}` : ''}
+            </span>
+          </div>
+        </div>
+      )}
       {detail.interest && (
         <div className="rounded-2xl border border-[#CBE8D6] bg-[#E9F5EC] px-4 py-3">
           <div className="text-[10.5px] font-extrabold uppercase tracking-[0.7px] text-[#1E6B3C] mb-1">Reaching out about</div>
